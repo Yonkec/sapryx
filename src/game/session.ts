@@ -191,13 +191,16 @@ export class Session {
       const dist = Math.hypot(dx, dy, dz);
       if (dist > 1e-3) {
         // Cells push slowly through undigested matter, so the colony advances about as fast as it eats.
-        if (this.vol.solidAt(p[0], p[1], p[2])) spd *= BALANCE.solidDrag;
+        // Matter it can't digest (seabed, bone it lacks enzymes for) doesn't slow it: it slides over the top.
+        if (this.vol.solidAt(p[0], p[1], p[2]) && this.canDigest(this.vol.materialAt(p[0], p[1], p[2]))) spd *= BALANCE.solidDrag;
         const k = Math.min(dist, spd * dt) / dist;
         p[0] += dx * k; p[1] += dy * k; p[2] += dz * k;
       }
     }
     const N = this.vol.N;
     for (let a = 0; a < 3; a++) p[a] = Math.min(N - 1, Math.max(0, p[a]));
+    // Never sink into matter it can't digest; rise onto its surface instead.
+    for (let i = 0; i < 6 && this.vol.solidAt(p[0], p[1], p[2]) && !this.canDigest(this.vol.materialAt(p[0], p[1], p[2])); i++) p[1] = Math.min(N - 1, p[1] + 0.5);
 
     // Digestion.
     const eaten = this.eaten, blocked = this.blocked;

@@ -40,8 +40,8 @@ export class RunHud {
 
   update(life: Life, scanning: boolean, eating: string) {
     const prompts: Record<string, string> = {
-      aim: 'Click the carcass to drop a spore. The line shows where the current would carry it; snow shows the flow.',
-      drift: life.spore?.fresh ? 'Drifting down…' : 'Your spore is drifting. Predators are about.',
+      aim: 'Click where you want your spore to land. The line shows its drift in the current; gusts can push it off.',
+      drift: life.spore?.fresh ? 'Drifting down…' : `Your spore is drifting. Predators are about (${Math.round(life.sporeSurvival * 100)}% odds).`,
       grow: life.energyFrac < 0.3 ? 'Energy is low. Sporulate soon, or the colony starves.' : 'The colony feeds on its own. Sporulate while it is well fed.',
       fruiting: 'Growing a fruiting body…',
       draft: 'Your spore survived. Choose an adaptation.',
@@ -61,6 +61,9 @@ export class RunHud {
       this.flow.style.display = '';
     } else this.flow.style.display = 'none';
     this.button.disabled = life.mode !== 'grow';
+    const survive = life.mode === 'grow' ? ` · ${Math.round(life.sporeSurvival * 100)}% survive` : '';
+    const label = `Sporulate (R)${survive}`;
+    if (this.button.textContent !== label) this.button.textContent = label;
 
     const chips = life.adaptations.map((a) => a.name).join('|');
     if (chips !== this.lastChips) {

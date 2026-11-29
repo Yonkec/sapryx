@@ -87,7 +87,7 @@ export class App {
     this.view = new SliceView(this.stage.camera, this.stage.scene, root.querySelector('#ui')!, N, tier.palette.colony);
     this.stage.controls.enabled = false; // the slice view places the camera
     this.view.setVisible(false);
-    this.view.zoom = 0.6; // close enough to follow the colony
+    this.view.zoom = 0.85; // follows the colony but keeps the carcass in view
     this.runHud = new RunHud(root.querySelector('#ui')!, (i) => this.life.pick(i), () => this.life.sporulate());
     const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(...tier.palette.colony).multiplyScalar(2.5) });
     this.sporeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 12), glow);
@@ -150,7 +150,8 @@ export class App {
     if (!this.aimHit) { this.pathLine.visible = false; this.pathLanding = null; }
     else if (this.pathAge > 0.1) {
       this.pathAge = 0;
-      const pts = life.predict(this.dropPoint(this.aimHit), t, s.vol);
+      this.aimDrop = this.solveDrop(this.aimHit, t);
+      const pts = life.predict(this.aimDrop, t, s.vol);
       const a = this.pathLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       pts.forEach((p, i) => a.setXYZ(i, p[0] - half, p[1] - half, p[2] - half));
       a.needsUpdate = true;
@@ -184,12 +185,16 @@ export class App {
       if (life.mode !== 'grow') break;
       // The colony goes where it wants: a slow random wander, bent toward food by instinct.
       const R0 = s.radius, tmp = new Float64Array(3);
-      let food: Vec3 | null = null;
+      let food: Vec3 | null = null, scent = false;
       if (s.vol.edibleCentroid(s.pos[0], s.pos[1], s.pos[2], R0 * 2.5 + 3, Math.max(1, Math.round(R0 / 3)), s.rules.allowed, tmp)) {
         const dx = tmp[0] - s.pos[0], dy = tmp[1] - s.pos[1], dz = tmp[2] - s.pos[2], l = Math.hypot(dx, dy, dz);
         if (l > 0.3) food = [dx / l, dy / l, dz / l];
+      } else if (s.vol.edibleCentroid(s.pos[0], s.pos[1], s.pos[2], R0 * 2.5 + 22, 3, s.rules.allowed, tmp)) {
+        // Nothing within reach: a faint scent from farther off, so a colony that lands beside food can find it.
+        const dx = tmp[0] - s.pos[0], dy = tmp[1] - s.pos[1], dz = tmp[2] - s.pos[2], l = Math.hypot(dx, dy, dz);
+        if (l > 0.3) { food = [dx / l, dy / l, dz / l]; scent = true; }
       }
-      const h = life.heading(step, food);
+      const h = life.heading(step, food, scent);
       const ev = s.step(step, { target: [s.pos[0] + h[0] * 20, s.pos[1] + h[1] * 20, s.pos[2] + h[2] * 20], steering: true });
       if (ev.box) {
         this.pool.markBox(ev.box.x0, ev.box.y0, ev.box.z0, ev.box.x1, ev.box.y1, ev.box.z1);
@@ -199,7 +204,7 @@ export class App {
       active ||= ev.active;
       if (ev.main) this.lastMain = ev.main;
       if (ev.blocked) blocked = ev.blocked;
-      if (life.stepGrow(step, ev.gain)) { this.hud.toast('Your colony starved before it could sporulate. The lineage ends; drop a new spore.', 'warn'); break; }
+      if (life.stepGrow(step, ev.fed)) { this.hud.toast('Your colony starved before it could sporulate. The lineage ends; drop a new spore.', 'warn'); break; }
     }
     const R = s.radius;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
@@ -285,7 +290,7 @@ export class App {
     const s = this.session, half = s.vol.N / 2;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
     this.view.setAxis(this.view.axisIndex, this.colonyWorld);
-    this.view.zoom = 0.6;
+    this.view.zoom = 0.85;
   }
 
   // ---------------------------------------------------------------- life cycle
@@ -293,7 +298,7 @@ export class App {
   /** Release a fresh spore high above the point under the cursor. */
   private dropSpore() {
     if (this.life.mode !== 'aim' || !this.aimHit || !this.ready) return;
-    this.life.drop(...this.dropPoint(this.aimHit));
+    this.life.drop(...(this.aimDrop ?? this.dropPoint(this.aimHit)));
     this.pathLine.visible = false;
     this.pathLanding = null;
   }
@@ -301,6 +306,22 @@ export class App {
   /** Spores are released this far above the point you aim at. */
   private dropPoint(hit: Vec3): Vec3 {
     return [hit[0], Math.min(this.session.vol.N - 6, hit[1] + 28), hit[2]];
+  }
+
+  /** Release point whose drift (in the current right now, without gusts) lands on the point you aim at. */
+  private aimDrop: Vec3 | null = null;
+  private solveDrop(hit: Vec3, t: number): Vec3 {
+    const N = this.session.vol.N;
+    const p = this.dropPoint(hit);
+    for (let i = 0; i < 4; i++) {
+      const pts = this.life.predict(p, t, this.session.vol);
+      const end = pts[pts.length - 1];
+      const ex = hit[0] - end[0], ez = hit[2] - end[2];
+      if (ex * ex + ez * ez < 1) break;
+      p[0] = Math.max(3, Math.min(N - 4, p[0] + ex));
+      p[2] = Math.max(3, Math.min(N - 4, p[2] + ez));
+    }
+    return p;
   }
 
   private onLanded() {

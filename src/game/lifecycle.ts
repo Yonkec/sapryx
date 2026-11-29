@@ -23,7 +23,7 @@ export const ADAPTATIONS: Adaptation[] = [
   { key: 'senses', name: 'Keen senses', desc: 'The colony is drawn harder toward food' },
   { key: 'thrift', name: 'Thrifty', desc: 'Burns energy 20% slower' },
   { key: 'appetite', name: 'Big appetite', desc: 'Each bite gives 30% more energy' },
-  { key: 'coat', name: 'Tough coat', desc: 'Spores are much harder to eat' },
+  { key: 'coat', name: 'Tough coat', desc: 'Sporulated spores: +25% survival' },
   { key: 'cilia', name: 'Strong cilia', desc: 'Moves 25% faster' },
   { key: 'reserves', name: 'Fat reserves', desc: '30% more energy to spend' },
 ];
@@ -36,7 +36,7 @@ export const LIFE = {
   drain: 0.5,
   drainPerSec: 0.012,
   /** Energy per voxel-equivalent digested (times the material's value). Plain flesh at birth gives about +1.4/s. */
-  bite: 0.25,
+  bite: 0.4,
   /** Pull toward food, 0..1, before adaptations: low on purpose, the colony is mostly blind. */
   instinct: 0.25,
   /** Spores sink this fast (voxels/s) and drift sideways with the current at up to this speed. */
@@ -48,11 +48,12 @@ export const LIFE = {
   launch: 10,
   /** Seconds the fruiting body takes to grow. */
   fruiting: 1.6,
-  /** Chance per second that a drifting spore is eaten, before its coat. */
-  predation: 0.45,
+  /** Spore survival odds: base, plus this much at full energy (Tough coat adds 0.25 per stack). */
+  survivalBase: 0.3,
+  survivalEnergy: 0.6,
 };
 
-export interface Spore { p: Vec3; v: Vec3; coat: number; fresh: boolean; age: number }
+export interface Spore { p: Vec3; v: Vec3; coat: number; fresh: boolean; age: number; /** Age at which a predator takes it (Infinity: it survives). */ doomAt: number }
 
 export class Life {
   mode: Mode = 'aim';
@@ -82,8 +83,13 @@ export class Life {
   /** Drop a fresh spore from above (voxel coords x, z; released at height y). */
   drop(x: number, y: number, z: number) {
     if (this.mode !== 'aim') return;
-    this.spore = { p: [x, y, z], v: [0, -LIFE.sink, 0], coat: 1, fresh: true, age: 0 };
+    this.spore = { p: [x, y, z], v: [0, -LIFE.sink, 0], coat: 1, fresh: true, age: 0, doomAt: Infinity };
     this.mode = 'drift';
+  }
+
+  /** Chance a spore released now survives the drift: more energy and Tough coat make a safer spore. */
+  get sporeSurvival() {
+    return Math.min(0.95, LIFE.survivalBase + LIFE.survivalEnergy * this.energyFrac + 0.25 * this.has('coat'));
   }
 
   /** Start fruiting. The spore's coat is the energy left: sporulating well fed makes a safer spore. */
@@ -98,7 +104,9 @@ export class Life {
     this.fruitingT += dt;
     if (this.fruitingT < LIFE.fruiting) return false;
     const a = this.rand() * Math.PI * 2;
-    this.spore = { p: [...top], v: [Math.cos(a) * 2, LIFE.launch, Math.sin(a) * 2], coat: this.energyFrac, fresh: false, age: 0 };
+    const survives = this.rand() < this.sporeSurvival;
+    this.spore = { p: [...top], v: [Math.cos(a) * 2, LIFE.launch, Math.sin(a) * 2], coat: this.energyFrac, fresh: false, age: 0,
+      doomAt: survives ? Infinity : 1 + this.rand() * 3 };
     this.mode = 'drift';
     return true;
   }
@@ -110,11 +118,7 @@ export class Life {
     s.age += dt;
     advance(s, dt, t, vol.N, LIFE.gust, this.rand);
     // Predators only take sporulated spores; a coat (energy at sporulation, plus Tough coat) protects it.
-    if (!s.fresh) {
-      const coat = Math.min(0.95, s.coat * 0.8 + 0.25 * this.has('coat'));
-      const hazard = LIFE.predation * (1 - coat);
-      if (this.rand() < 1 - Math.exp(-hazard * dt)) { this.lose('eaten'); return 'eaten'; }
-    }
+    if (!s.fresh && s.age >= s.doomAt) { this.lose('eaten'); return 'eaten'; }
     if (landed(s, vol)) {
       this.energy = this.maxEnergy;
       this.age = 0;
@@ -128,7 +132,7 @@ export class Life {
 
   /** The path a fresh spore dropped at p right now would take, without gusts (voxel coords). */
   predict(p: Vec3, t: number, vol: Volume, maxSteps = 400): Vec3[] {
-    const s: Spore = { p: [...p], v: [0, -LIFE.sink, 0], coat: 1, fresh: true, age: 0 };
+    const s: Spore = { p: [...p], v: [0, -LIFE.sink, 0], coat: 1, fresh: true, age: 0, doomAt: Infinity };
     const out: Vec3[] = [[...s.p]];
     const dt = 1 / 15;
     for (let i = 0; i < maxSteps; i++) {
@@ -165,13 +169,14 @@ export class Life {
    * Where the colony wants to go: a wandering heading that turns slowly at random, bent toward food by
    * instinct. `food` is the direction to nearby edible matter, or null.
    */
-  heading(dt: number, food: Vec3 | null): Vec3 {
+  heading(dt: number, food: Vec3 | null, scent = false): Vec3 {
     const w = this.wander;
     const turn = 1.6 * Math.sqrt(dt);
     for (let a = 0; a < 3; a++) w[a] += (this.rand() * 2 - 1) * turn;
     w[1] *= 0.85; // wander mostly sideways, a colony doesn't climb much
     norm(w);
-    const k = food ? this.instinct : 0;
+    // A hungry colony out of reach of food follows the faint scent harder than it would a meal at hand.
+    const k = !food ? 0 : scent ? Math.min(0.85, this.instinct + 0.25) : this.instinct;
     const h: Vec3 = [w[0] * (1 - k), w[1] * (1 - k), w[2] * (1 - k)];
     if (food) for (let a = 0; a < 3; a++) h[a] += food[a] * k;
     return norm(h);
