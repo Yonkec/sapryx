@@ -25,6 +25,9 @@ WebGPU needs a secure context (https or localhost). Without WebGPU, three falls 
 - **Space** (or click) buys the next step on the evolution path.
 - **F3** shows stats. While they are open, **T** toggles 4x time and **B** toggles bloom.
 
+The cell count is the real population: it grows about 12x per division, from one cell to roughly 9 trillion
+(about what a real fish takes). The drawn cells double instead, so each sprite stands for a clump.
+
 Cells eat what they touch, but only materials their enzymes can digest. Skin, flesh and viscera are food
 from the start; cartilage (fins, gill arches) needs Collagenase and bone (spine, ribs, skull) needs Bone borer.
 The tier clears at 95% of the fish eaten.
@@ -74,8 +77,8 @@ npm run sim -- --idle                          # never steers
 npm run sim -- --balance '{"rate0":20}'        # try overrides without editing code
 ```
 
-At the current numbers the bot clears the fish in about 10 to 11 minutes, with Collagenase at about 0:30 and
-Bone borer at about 2:15. A person will be slower than the bot, which lands near the 10 to 15 minute target.
+At the current numbers the bot clears the fish in about 12 minutes, with Collagenase at about 0:30 and
+Bone borer at about 2:35. A person will be slower than the bot, which lands near the 10 to 15 minute target.
 
 ## Not in the graybox
 

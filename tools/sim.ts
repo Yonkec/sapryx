@@ -48,6 +48,7 @@ const nearestFood = (): Vec3 | null => {
   return [best % N + 0.5, Math.floor(best / N) % N + 0.5, Math.floor(best / (N * N)) + 0.5];
 };
 
+const fmtN = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? (n / 1e3).toFixed(1) + 'k' : n < 1e9 ? (n / 1e6).toFixed(1) + 'M' : n < 1e12 ? (n / 1e9).toFixed(1) + 'B' : (n / 1e12).toFixed(1) + 'T');
 const fmt = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 let target: Vec3 | null = null;
 let recent = 0, think = 0, report = 0;
@@ -66,7 +67,7 @@ while (s.elapsed < limit && s.completedAt === null) {
   while (s.nextUpgrade && s.biomass >= s.nextUpgrade.cost) {
     const u = s.nextUpgrade;
     s.buy();
-    console.log(`${fmt(s.elapsed).padStart(6)}  ${u.name.padEnd(16)} cost ${String(u.cost).padStart(5)}  cells ${String(s.cells).padStart(5)}  R ${s.radius.toFixed(1).padStart(4)}  eaten ${(s.consumed * 100).toFixed(0).padStart(3)}%`);
+    console.log(`${fmt(s.elapsed).padStart(6)}  ${u.name.padEnd(16)} cost ${String(u.cost).padStart(5)}  cells ${fmtN(s.cells).padStart(6)}  R ${s.radius.toFixed(1).padStart(4)}  eaten ${(s.consumed * 100).toFixed(0).padStart(3)}%`);
   }
   if (s.elapsed >= report) {
     report += 60;

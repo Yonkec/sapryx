@@ -2,8 +2,13 @@ import type { Session } from '../game/session';
 import { TRACK } from '../game/upgrades';
 import { UPCOMING } from '../game/tiers';
 
-export const fmt = (n: number) =>
-  n < 1000 ? n.toFixed(n < 10 && n % 1 ? 1 : 0) : n < 1e6 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'k' : (n / 1e6).toFixed(2) + 'M';
+export const fmt = (n: number) => {
+  if (n < 1000) return n.toFixed(n < 10 && n % 1 ? 1 : 0);
+  const units = ['k', 'M', 'B', 'T', 'Qa', 'Qi'];
+  let u = -1;
+  while (n >= 1000 && u < units.length - 1) { n /= 1000; u++; }
+  return n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) + units[u];
+};
 export const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {

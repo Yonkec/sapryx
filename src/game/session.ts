@@ -35,15 +35,21 @@ export const BALANCE = {
   radius0: 1.2,
   radiusPerDiv: 0.55,
   /** Density units removed per second per voxel, before hardness: rate0 * (1 + ratePerDiv * divisions). */
-  rate0: 15,
-  ratePerDiv: 0.3,
+  rate0: 5,
+  ratePerDiv: 0.8,
   /** Steering speed in voxels per second: speed0 + speedPerR * radius. */
-  speed0: 1,
+  speed0: 0.6,
   speedPerR: 0.4,
   /** Speed multiplier while the colony's centre is inside solid matter. */
   solidDrag: 0.25,
   /** Fraction of steering speed used when drifting toward food on its own. */
   drift: 0.25,
+  /**
+   * Population multiplier per division. A fish takes on the order of 10^13 bacteria, so the count grows
+   * by about an order of magnitude per step (12 steps: 1 cell to ~9 trillion). Visuals don't follow it:
+   * each rendered cell stands for a clump (see clumps).
+   */
+  popPerDiv: 12,
   /** Biomass multiplier on material value. */
   yield: 1,
 };
@@ -102,7 +108,10 @@ export class Session {
   }
 
   // ---- Colony stats, all derived from the upgrade path ----
-  get cells() { return 2 ** this.divisions; }
+  /** True population, for display. */
+  get cells() { return Math.round(BALANCE.popPerDiv ** this.divisions); }
+  /** Rendered cell sprites: doubles per division, each one a clump of the real population. */
+  get clumps() { return 2 ** this.divisions; }
   /** Dig radius in voxels. */
   get radius() { return BALANCE.radius0 + BALANCE.radiusPerDiv * this.divisions; }
   /** Density units removed per second per voxel, before hardness. */

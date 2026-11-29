@@ -8,7 +8,7 @@ import { Debris } from './engine/particles/debris';
 import { MarineSnow } from './engine/particles/marineSnow';
 import { Session, type Vec3 } from './game/session';
 import { meshPalette, type TierDef } from './game/tiers';
-import { Hud } from './ui/hud';
+import { Hud, fmt } from './ui/hud';
 
 const CHUNK = 32;
 const MAX_CELLS = 4096;
@@ -146,11 +146,11 @@ export class App {
 
     this.swarm.uCenter.value.copy(this.colonyWorld);
     this.swarm.uRadius.value = R;
-    this.swarm.uCount.value = Math.min(s.cells, MAX_CELLS);
+    this.swarm.uCount.value = Math.min(s.clumps, MAX_CELLS);
     this.swarm.uFeeding.value = this.feeding;
-    this.swarm.uSize.value = Math.min(1.6, Math.max(0.3, (R * 1.7) / Math.cbrt(s.cells)));
+    this.swarm.uSize.value = Math.min(1.6, Math.max(0.3, (R * 1.7) / Math.cbrt(s.clumps)));
     // Additive sprites stack up; dim each cell as the colony gets denser so it stays readable.
-    this.swarm.uBrightness.value = 0.45 / Math.cbrt(s.cells);
+    this.swarm.uBrightness.value = 0.45 / Math.cbrt(s.clumps);
 
     const light = this.stage.colonyLight;
     light.position.copy(this.colonyWorld).add(new THREE.Vector3(0, R * 0.8 + 1, 0));
@@ -208,7 +208,7 @@ export class App {
     const u = s.nextUpgrade;
     if (!u || !s.buy()) return;
     if (u.effect.kind === 'enzyme') this.hud.toast(`${u.name}: ${u.desc.replace(/^Digest /, '')} are food now`, 'big');
-    else this.hud.toast(`${u.name}: ${s.cells} cells`);
+    else this.hud.toast(`${u.name}: ${fmt(s.cells)} cells`);
     this.hud.update();
   }
 
@@ -274,7 +274,7 @@ export class App {
       `fps ${(1000 / avg).toFixed(0)} · frame ${avg.toFixed(1)} ms · p95 ${(ft[Math.floor(ft.length * 0.95)] ?? 0).toFixed(1)} ms`,
       `tris ${(this.chunks.triangles / 1000).toFixed(0)}k · buffer grows ${this.chunks.grows} · pending ${this.pool.pending}`,
       `remesh ${m.count} · latency avg ${(m.latencySum / Math.max(1, m.count)).toFixed(1)} ms, max ${m.latencyMax.toFixed(0)} · ${(m.workerMs / Math.max(1, m.count)).toFixed(1)} ms/chunk`,
-      `cells ${this.session.cells} · debris ~${(this.debris.live / 1000).toFixed(1)}k live / ${DEBRIS / 1024}k`,
+      `cells ${fmt(this.session.cells)} (${Math.min(this.session.clumps, MAX_CELLS)} drawn) · debris ~${(this.debris.live / 1000).toFixed(1)}k live / ${DEBRIS / 1024}k`,
       `[T] time ×${this.timeScale} · [B] bloom ${this.stage.bloomOn ? 'on' : 'off'}`,
     ].join('\n'));
   }
