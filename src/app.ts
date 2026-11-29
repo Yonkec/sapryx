@@ -4,7 +4,9 @@ import { MeshPool, type ChunkMesh } from './engine/meshPool';
 import { ChunkMeshes } from './engine/chunkMeshes';
 import { createTerrainMaterial, type TerrainMaterial } from './engine/terrainMaterial';
 import { SliceVolume } from './engine/sliceVolume';
-import { SliceView, INSET } from './view/sliceView';
+import { SliceView } from './view/sliceView';
+import { Life } from './game/lifecycle';
+import { RunHud } from './ui/runHud';
 import { Swarm } from './engine/particles/swarm';
 import { Debris } from './engine/particles/debris';
 import { MarineSnow } from './engine/particles/marineSnow';
@@ -36,8 +38,18 @@ export class App {
   private hud: Hud;
   private loading: HTMLElement;
 
-  /** Movement keys currently held (KeyboardEvent.code). */
-  private keys = new Set<string>();
+  private life = new Life();
+  private runHud: RunHud;
+  /** Last known pointer in NDC, and where the left button went down (to tell a click from a drag). */
+  private pointer = new THREE.Vector2(-2, -2);
+  private pointerInside = false;
+  private downAt: { x: number; y: number } | null = null;
+  private scanning = false;
+  private aimHit: Vec3 | null = null;
+  private sporeMesh: THREE.Mesh;
+  private stalk: THREE.Mesh;
+  /** Where the camera looks when there's no colony. */
+  private focusWorld = new THREE.Vector3();
   private orbiting = false;
   private raycaster = new THREE.Raycaster();
   private colonyWorld = new THREE.Vector3();
@@ -69,8 +81,15 @@ export class App {
 
     this.hud = new Hud(root.querySelector('#ui')!, this.session, () => this.buy());
     this.view = new SliceView(this.stage.camera, this.stage.scene, root.querySelector('#ui')!, N, tier.palette.colony);
-    this.stage.setInset(this.view.insetCamera, INSET);
     this.stage.controls.enabled = false; // the slice view places the camera
+    this.view.setVisible(false);
+    this.view.zoom = 0.6; // close enough to follow the colony
+    this.runHud = new RunHud(root.querySelector('#ui')!, (i) => this.life.pick(i), () => this.life.sporulate());
+    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(...tier.palette.colony).multiplyScalar(2.5) });
+    this.sporeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 12), glow);
+    this.stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, 1, 10).translate(0, 0.5, 0), glow);
+    this.sporeMesh.visible = this.stalk.visible = false;
+    this.stage.scene.add(this.sporeMesh, this.stalk);
     this.bindInput();
   }
 
@@ -100,32 +119,55 @@ export class App {
       else this.setLoading(`Growing the fish fall… ${this.chunks.chunkCount - this.pool.pending}/${this.chunks.chunkCount}`);
     }
 
-    // Slice plane and camera, from the slice view.
     const camera = this.stage.camera;
-    this.view.update(dt, this.colonyWorld, s.radius);
     const view = this.view;
+    const life = this.life;
+    const simTotal = this.ready && life.mode !== 'draft' ? dt * this.timeScale : 0;
 
-    // Keyboard movement: WASD on screen (flattened onto the slice), Q/E toward or away from the camera.
-    const k = (c: string) => (this.keys.has(c) ? 1 : 0);
-    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-    const flat = (a: THREE.Vector3) => a.addScaledVector(view.n, -a.dot(view.n)).normalize();
-    const move = flat(right).multiplyScalar(k('KeyD') - k('KeyA'))
-      .add(flat(up).multiplyScalar(k('KeyW') - k('KeyS')))
-      .addScaledVector(view.n, k('KeyQ') - k('KeyE'));
-    const steering = move.lengthSq() > 0;
-    move.normalize().multiplyScalar(20);
-    const target: Vec3 | null = steering ? [s.pos[0] + move.x, s.pos[1] + move.y, s.pos[2] + move.z] : null;
-    this.terrain.uCursor.value.set(0, -9999, 0);
+    // Camera: on the colony while it lives, on the spore while it drifts, else where it last was.
+    if (life.mode === 'grow' || life.mode === 'fruiting') this.focusWorld.copy(this.colonyWorld);
+    else if (life.spore) this.focusWorld.set(life.spore.p[0] - half, life.spore.p[1] - half, life.spore.p[2] - half);
+    view.update(dt, this.focusWorld, s.radius);
+
+    // Aiming: the point on the carcass under the cursor; a click drops a spore straight above it.
+    this.aimHit = null;
+    if (life.mode === 'aim' && this.pointerInside) {
+      this.raycaster.setFromCamera(this.pointer, camera);
+      const o = this.raycaster.ray.origin, d = this.raycaster.ray.direction;
+      this.aimHit = s.vol.raycast([o.x + half, o.y + half, o.z + half], [d.x, d.y, d.z]);
+    }
+    if (this.aimHit) this.terrain.uCursor.value.set(this.aimHit[0] - half, this.aimHit[1] - half, this.aimHit[2] - half);
+    else this.terrain.uCursor.value.set(0, -9999, 0);
 
     // Simulation, in fixed-size slices.
-    let simDt = this.ready ? dt * this.timeScale : 0;
+    let simDt = simTotal;
     let eaten = 0, active = false, blocked = 0;
     const f = view.plane.coplanarPoint(new THREE.Vector3()), n = view.n;
+    s.speedMul = life.speedMul;
     while (simDt > 1e-6) {
       const step = Math.min(simDt, MAX_STEP);
       simDt -= step;
-      const ev = s.step(step, { target, steering });
+      if (life.mode === 'drift') {
+        const r = life.stepSpore(step, t, s.vol);
+        if (r === 'landed') { s.pos = [...life.spore!.p]; this.onLanded(); }
+        else if (r === 'eaten') this.hud.toast('A passing amphipod ate your spore. The lineage ends; drop a new spore.', 'warn');
+        continue;
+      }
+      if (life.mode === 'fruiting') {
+        const R0 = s.radius;
+        if (life.stepFruiting(step, [s.pos[0], s.pos[1] + 5 + R0 * 1.5, s.pos[2]])) this.hud.toast('Spore released. Hope the current is kind.');
+        continue;
+      }
+      if (life.mode !== 'grow') break;
+      // The colony goes where it wants: a slow random wander, bent toward food by instinct.
+      const R0 = s.radius, tmp = new Float64Array(3);
+      let food: Vec3 | null = null;
+      if (s.vol.edibleCentroid(s.pos[0], s.pos[1], s.pos[2], R0 * 2.5 + 3, Math.max(1, Math.round(R0 / 3)), s.rules.allowed, tmp)) {
+        const dx = tmp[0] - s.pos[0], dy = tmp[1] - s.pos[1], dz = tmp[2] - s.pos[2], l = Math.hypot(dx, dy, dz);
+        if (l > 0.3) food = [dx / l, dy / l, dz / l];
+      }
+      const h = life.heading(step, food);
+      const ev = s.step(step, { target: [s.pos[0] + h[0] * 20, s.pos[1] + h[1] * 20, s.pos[2] + h[2] * 20], steering: true });
       if (ev.box) {
         this.pool.markBox(ev.box.x0, ev.box.y0, ev.box.z0, ev.box.x1, ev.box.y1, ev.box.z1);
         this.slice.markBox(ev.box);
@@ -134,6 +176,7 @@ export class App {
       active ||= ev.active;
       if (ev.main) this.lastMain = ev.main;
       if (ev.blocked) blocked = ev.blocked;
+      if (life.stepGrow(step, ev.gain)) { this.hud.toast('Your colony starved before it could sporulate. The lineage ends; drop a new spore.', 'warn'); break; }
     }
     const R = s.radius;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
@@ -162,12 +205,11 @@ export class App {
     tm.uColonyR.value = R;
     tm.uFeeding.value = this.feeding;
     tm.uBlocked.value = this.blockedFlash;
-    tm.uCursorR.value = R;
+    tm.uCursorR.value = this.life.mode === 'aim' ? 3 : R;
     tm.uPlaneP.value.copy(f);
     tm.uPlaneN.value.copy(n);
     tm.uPlaneU.value.copy(view.u);
     tm.uPlaneV.value.copy(view.v);
-    tm.uSlice.value = this.sliceOn ? 1 : 0;
 
     this.swarm.uCenter.value.copy(this.colonyWorld);
     this.swarm.uRadius.value = R;
@@ -184,8 +226,20 @@ export class App {
 
     view.updateMarker(this.colonyWorld, R);
     // The colony is drawn only on its own slice; elsewhere the marker and the inset show where it is.
-    const shown = !this.sliceOn || view.onSlice(this.colonyWorld, R);
-    this.swarm.mesh.visible = this.debris.mesh.visible = shown;
+    const alive = life.mode === 'grow' || life.mode === 'fruiting';
+    view.setMarkerVisible(alive);
+    this.swarm.mesh.visible = this.debris.mesh.visible = alive;
+    if (!alive) light.intensity = 0;
+    // Spore and fruiting body.
+    this.sporeMesh.visible = life.mode === 'drift' && !!life.spore;
+    if (life.spore) this.sporeMesh.position.set(life.spore.p[0] - half, life.spore.p[1] - half, life.spore.p[2] - half);
+    this.stalk.visible = life.mode === 'fruiting';
+    if (this.stalk.visible) {
+      this.stalk.position.copy(this.colonyWorld);
+      this.stalk.scale.set(1 + R * 0.3, (5 + R * 1.5) * Math.min(1, life.fruitingT / 1.6), 1 + R * 0.3);
+    }
+    this.terrain.uSlice.value = this.scanning ? 1 : 0;
+    this.runHud.update(life, this.scanning);
 
     // GPU work.
     this.pool.pump();
@@ -208,7 +262,22 @@ export class App {
     const s = this.session, half = s.vol.N / 2;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
     this.view.setAxis(this.view.axisIndex, this.colonyWorld);
-    this.view.zoom = 1;
+    this.view.zoom = 0.6;
+  }
+
+  // ---------------------------------------------------------------- life cycle
+
+  /** Release a fresh spore high above the point under the cursor. */
+  private dropSpore() {
+    if (this.life.mode !== 'aim' || !this.aimHit || !this.ready) return;
+    const N = this.session.vol.N;
+    this.life.drop(this.aimHit[0], Math.min(N - 6, this.aimHit[1] + 28), this.aimHit[2]);
+  }
+
+  private onLanded() {
+    const life = this.life;
+    if (life.mode === 'draft') this.hud.toast(`Your spore survived. Generation ${life.generation}: choose an adaptation.`, 'big');
+    else this.hud.toast('A new life begins.');
   }
 
   // ---------------------------------------------------------------- actions
@@ -249,27 +318,37 @@ export class App {
 
   private bindInput() {
     const el = this.stage.renderer.domElement;
-    // The mouse is the camera: drag (either button) rotates, the wheel zooms.
+    // The mouse is the camera (drag rotates, wheel zooms); a click while aiming drops a spore.
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.button !== 2) return;
       this.orbiting = true;
+      if (e.button === 0) this.downAt = { x: e.clientX, y: e.clientY };
       el.setPointerCapture(e.pointerId);
     });
-    el.addEventListener('pointermove', (e) => { if (this.orbiting) this.view.orbit(e.movementX, e.movementY); });
-    el.addEventListener('pointerup', () => { this.orbiting = false; });
+    el.addEventListener('pointermove', (e) => {
+      this.pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      this.pointerInside = true;
+      if (this.orbiting) this.view.orbit(e.movementX, e.movementY);
+    });
+    el.addEventListener('pointerleave', () => { this.pointerInside = false; });
+    el.addEventListener('pointerup', (e) => {
+      this.orbiting = false;
+      const d = this.downAt;
+      this.downAt = null;
+      if (e.button === 0 && d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) this.dropSpore();
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       this.view.setZoom(this.view.zoom * Math.pow(1.15, Math.sign(e.deltaY || e.deltaX)));
     }, { passive: false });
-    const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'];
-    addEventListener('blur', () => { this.orbiting = false; this.keys.clear(); });
-    addEventListener('keyup', (e) => { this.keys.delete(e.code); });
+    addEventListener('blur', () => { this.orbiting = false; this.scanning = false; });
+    addEventListener('keyup', (e) => { if (e.code === 'KeyX' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.scanning = false; });
     addEventListener('keydown', (e) => {
-      if (MOVE.includes(e.code)) { this.keys.add(e.code); return; }
+      if (e.code === 'KeyX' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { this.scanning = true; return; }
       if (e.code === 'Space') { e.preventDefault(); this.buy(); }
-      else if (e.code === 'Tab') { e.preventDefault(); this.view.setAxis(this.view.axisIndex + (e.shiftKey ? -1 : 1), this.colonyWorld); }
-      else if (e.code === 'KeyV') { this.sliceOn = !this.sliceOn; this.view.setVisible(this.sliceOn); }
+      else if (e.code === 'KeyR') this.life.sporulate();
+      else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') this.life.pick(Number(e.code.slice(5)) - 1);
       else if (e.code === 'F3' || e.code === 'Backquote') { e.preventDefault(); this.hud.togglePerf(); }
       else if (e.code === 'KeyT' && this.hud.perfVisible) this.timeScale = this.timeScale === 1 ? 4 : 1;
       else if (e.code === 'KeyG' && this.hud.perfVisible) { const u = this.session.nextUpgrade; if (u) this.session.biomass += u.cost; }

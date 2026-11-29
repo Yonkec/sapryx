@@ -17,7 +17,7 @@ const AXES: Axis[] = [
 export const INSET = { w: 300, h: 210, left: 12, bottom: 52 };
 
 /** Starting tilt (radians): a little off straight-on, so the cut reads as a surface in 3D. */
-const DEFAULT_TILT = 0.2;
+const DEFAULT_TILT = 0.75;
 /** Tilt limits: never edge-on or past the plane, where the cut would be hidden. */
 const TILT = { min: 0.05, max: 1.25 };
 
@@ -95,7 +95,7 @@ export class SliceView {
     this.tilt = DEFAULT_TILT;
     this.turn = -Math.PI / 2; // screen up is the axis's up direction
     this.snapped = false;
-    this.insetLabel.textContent = `${a.name} slice · Tab to change angle`;
+    this.insetLabel.textContent = `${a.name} slice`;
   }
 
   focusOn(p: THREE.Vector3) { this.depth = p.dot(this.n); }
@@ -168,4 +168,6 @@ export class SliceView {
   setVisible(v: boolean) {
     this.marker.style.display = this.insetFrame.style.display = v ? '' : 'none';
   }
+
+  setMarkerVisible(v: boolean) { this.marker.style.display = v ? '' : 'none'; }
 }

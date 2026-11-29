@@ -118,7 +118,7 @@ export class Hud {
 
     // ---- Overlays ----
     const help = el('div', 'help');
-    help.innerHTML = '<span><b>WASD</b> move</span><span><b>Q / E</b> shallower / deeper</span><span><b>Drag</b> rotate</span><span><b>Wheel</b> zoom</span><span><b>Tab</b> slice angle</span><span><b>V</b> slice on/off</span><span><b>Space</b> evolve</span><span><b>F3</b> stats</span>';
+    help.innerHTML = '<span><b>Click</b> drop a spore</span><span><b>R</b> sporulate</span><span><b>Hold X</b> scan inside</span><span><b>Drag</b> rotate</span><span><b>Wheel</b> zoom</span><span><b>Space</b> evolve</span><span><b>F3</b> stats</span>';
     help.append(timerEl);
     this.toasts = el('div', 'toasts');
     this.complete = el('div', 'complete');

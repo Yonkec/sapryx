@@ -32,6 +32,8 @@ export interface DigEvent {
   eaten: number;
   /** True if any density changed (the colony is actively eating, even if no voxel finished). */
   active: boolean;
+  /** Biomass value gained this step (voxels times material value). */
+  gain: number;
   /** Material id that made up most of this step's meal. */
   main: number;
   /** Material id the colony is pressed against but cannot digest yet, or 0. */
@@ -130,7 +132,9 @@ export class Session {
   /** Density units removed per second per voxel, before hardness. */
   get rate() { return BALANCE.rate0 * (1 + BALANCE.ratePerDiv * this.divisions); }
   /** Steering speed in voxels per second. */
-  get speed() { return BALANCE.speed0 + BALANCE.speedPerR * this.radius; }
+  get speed() { return (BALANCE.speed0 + BALANCE.speedPerR * this.radius) * this.speedMul; }
+  /** Run-only speed multiplier (lineage adaptations). */
+  speedMul = 1;
 
   get nextUpgrade(): UpgradeDef | null { return TRACK[this.next] ?? null; }
 
@@ -216,7 +220,7 @@ export class Session {
     if (this.completedAt === null && this.consumed >= this.tier.clearAt) this.completedAt = this.elapsed;
     if (total) this.starve = 0; else this.starve += dt;
     // "Too hard" only once the colony has gone a moment without eating anything.
-    return { center: [p[0], p[1], p[2]], radius: R, box, eaten: total, active: box !== null, main, blocked: this.starve > 0.4 ? block : 0 };
+    return { center: [p[0], p[1], p[2]], radius: R, box, eaten: total, gain, active: box !== null, main, blocked: this.starve > 0.4 ? block : 0 };
   }
 
   private updateRules() {
