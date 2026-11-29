@@ -103,6 +103,7 @@ export class Session {
 
   reset(seed = 1) {
     const { spawn } = this.tier.generate(this.vol, seed);
+    this.vol.clearBorder();
     this.vol.recount();
     this.initialSolid.set(this.vol.solid);
     this.edibleTotal = 0;

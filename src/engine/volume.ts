@@ -33,6 +33,17 @@ export class Volume {
 
   idx(x: number, y: number, z: number) { return x + this.N * (y + this.N * z); }
 
+  /**
+   * Empty the outermost layer of voxels, so every solid region has a closed surface. The slice view
+   * relies on this: the cut is drawn on the back faces of the mesh, and an open bottom would show as a hole.
+   */
+  clearBorder() {
+    const N = this.N, d = this.density, m = this.material;
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      if (x === 0 || y === 0 || z === 0 || x === N - 1 || y === N - 1 || z === N - 1) { const i = this.idx(x, y, z); d[i] = 0; m[i] = 0; }
+    }
+  }
+
   /** Recompute per-material solid counts. Call once after a generator writes the arrays. */
   recount() {
     this.solid.fill(0);

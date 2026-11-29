@@ -4,6 +4,7 @@ import { MeshPool, type ChunkMesh } from './engine/meshPool';
 import { ChunkMeshes } from './engine/chunkMeshes';
 import { createTerrainMaterial, type TerrainMaterial } from './engine/terrainMaterial';
 import { SliceVolume } from './engine/sliceVolume';
+import { SliceView, INSET } from './view/sliceView';
 import { Swarm } from './engine/particles/swarm';
 import { Debris } from './engine/particles/debris';
 import { MarineSnow } from './engine/particles/marineSnow';
@@ -17,10 +18,6 @@ const DEBRIS = 65536;
 /** Longest simulation step; slow frames and fast-forward are split into steps this size. */
 const MAX_STEP = 1 / 30;
 
-/** Camera distance that frames a colony of radius R. */
-const frameDistance = (R: number) => 14 + R * 8;
-/** Focus depth change per wheel notch, in voxels: base + perR * colony radius. */
-const FOCUS_STEP = { base: 1.5, perR: 0.35 };
 
 /** Wires the simulation (Session) to the renderer, particles, input and HUD. */
 export class App {
@@ -30,15 +27,9 @@ export class App {
   private chunks: ChunkMeshes;
   private pool: MeshPool;
   private slice: SliceVolume;
-  /** Point the slice plane passes through (world space). Follows the colony sideways; the wheel sets its depth. */
-  private focus = new THREE.Vector3();
-  private viewN = new THREE.Vector3(0, 1, 0);
+  private view: SliceView;
   private sliceOn = true;
-  /** Player zoom on top of the automatic framing (Shift or Ctrl + wheel). */
-  private zoom = 1;
-  private plane = new THREE.Plane();
   private hit = new THREE.Vector3();
-  private depthEl: { root: HTMLElement; focus: HTMLElement; colony: HTMLElement; label: HTMLElement };
   private swarm = new Swarm(MAX_CELLS);
   private debris = new Debris(DEBRIS);
   private snow: MarineSnow;
@@ -54,7 +45,6 @@ export class App {
   private blockedFlash = 0;
   private feeding = 0;
   private lastBlockToast = 0;
-  private framedRadius = 0;
   private timeScale = 1;
   private shownComplete = false;
   private ready = false;
@@ -70,7 +60,7 @@ export class App {
     const palette = meshPalette(tier);
     this.slice = new SliceVolume(this.session.vol, palette);
     this.terrain = createTerrainMaterial(tier.palette.vein, tier.palette.colony, this.slice.texture, N);
-    this.chunks = new ChunkMeshes(N, CHUNK, this.terrain.material, [this.terrain.ghost]);
+    this.chunks = new ChunkMeshes(N, CHUNK, this.terrain.material);
     this.pool = new MeshPool(this.session.vol, CHUNK, palette, (r) => this.onMesh(r));
     this.snow = new MarineSnow(6000, N * 1.2);
     this.swarm.uColor.value.setRGB(...tier.palette.colony);
@@ -78,8 +68,9 @@ export class App {
     this.stage.setLook(tier.palette, N);
 
     this.hud = new Hud(root.querySelector('#ui')!, this.session, () => this.buy());
-    this.depthEl = this.createDepthGauge(root.querySelector('#ui')!);
-    this.stage.controls.enableZoom = false; // the wheel is the focus knob
+    this.view = new SliceView(this.stage.camera, this.stage.scene, root.querySelector('#ui')!, N, tier.palette.colony);
+    this.stage.setInset(this.view.insetCamera, INSET);
+    this.stage.controls.enabled = false; // the slice view places the camera
     this.bindInput();
   }
 
@@ -109,17 +100,17 @@ export class App {
       else this.setLoading(`Growing the fish fall… ${this.chunks.chunkCount - this.pool.pending}/${this.chunks.chunkCount}`);
     }
 
-    // Slice plane: through the focus point, facing the camera.
-    const { camera, controls } = this.stage;
-    this.viewN.copy(camera.position).sub(controls.target).normalize();
-    this.plane.setFromNormalAndCoplanarPoint(this.viewN, this.focus);
+    // Slice plane and camera, from the slice view.
+    const camera = this.stage.camera;
+    this.view.update(dt, this.colonyWorld, s.radius);
+    const view = this.view;
 
     // Cursor ray: onto the slice plane, or onto the surface with the slice off.
     let target: Vec3 | null = null;
     if (this.pointerInside) {
       this.raycaster.setFromCamera(this.pointer, camera);
       if (this.sliceOn) {
-        if (this.raycaster.ray.intersectPlane(this.plane, this.hit)) target = [this.hit.x + half, this.hit.y + half, this.hit.z + half];
+        if (this.raycaster.ray.intersectPlane(view.plane, this.hit)) target = [this.hit.x + half, this.hit.y + half, this.hit.z + half];
       } else {
         const o = this.raycaster.ray.origin, d = this.raycaster.ray.direction;
         target = s.vol.raycast([o.x + half, o.y + half, o.z + half], [d.x, d.y, d.z]);
@@ -131,7 +122,7 @@ export class App {
     // Simulation, in fixed-size slices.
     let simDt = this.ready ? dt * this.timeScale : 0;
     let eaten = 0, active = false, blocked = 0;
-    const f = this.focus, n = this.viewN;
+    const f = view.plane.coplanarPoint(new THREE.Vector3()), n = view.n;
     const plane = this.sliceOn ? { p: [f.x + half, f.y + half, f.z + half] as Vec3, n: [n.x, n.y, n.z] as Vec3 } : undefined;
     while (simDt > 1e-6) {
       const step = Math.min(simDt, MAX_STEP);
@@ -148,7 +139,6 @@ export class App {
     }
     const R = s.radius;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
-    this.followFocus(dt);
 
     // Feeding feedback: debris burst, terrain glow, colony light.
     this.feeding += ((active ? 1 : 0) - this.feeding) * Math.min(1, dt * 6);
@@ -175,8 +165,10 @@ export class App {
     tm.uFeeding.value = this.feeding;
     tm.uBlocked.value = this.blockedFlash;
     tm.uCursorR.value = R;
-    tm.uPlaneP.value.copy(this.focus);
-    tm.uPlaneN.value.copy(this.viewN);
+    tm.uPlaneP.value.copy(f);
+    tm.uPlaneN.value.copy(n);
+    tm.uPlaneU.value.copy(view.u);
+    tm.uPlaneV.value.copy(view.v);
     tm.uSlice.value = this.sliceOn ? 1 : 0;
 
     this.swarm.uCenter.value.copy(this.colonyWorld);
@@ -188,11 +180,11 @@ export class App {
     this.swarm.uBrightness.value = 0.45 / Math.cbrt(s.clumps);
 
     const light = this.stage.colonyLight;
-    light.position.copy(this.colonyWorld).add(new THREE.Vector3(0, R * 0.8 + 1, 0));
+    light.position.copy(this.colonyWorld).addScaledVector(n, R * 0.8 + 1);
     light.distance = R * 8 + 12;
     light.intensity = (2 + R * R * 2) * (0.5 + this.feeding * 0.6);
 
-    this.followCamera(dt, R);
+    view.updateMarker(this.colonyWorld, R);
 
     // GPU work.
     this.pool.pump();
@@ -214,51 +206,8 @@ export class App {
   private resetView() {
     const s = this.session, half = s.vol.N / 2;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
-    this.focus.copy(this.colonyWorld);
-    this.framedRadius = s.radius;
-    const dir = new THREE.Vector3(0.45, 0.85, 0.75).normalize();
-    this.stage.controls.target.copy(this.focus);
-    this.stage.camera.position.copy(this.focus).addScaledVector(dir, frameDistance(s.radius) * this.zoom);
-    this.stage.controls.update();
-  }
-
-  /** The focus slides sideways (within the plane) to stay on the colony; only the wheel changes its depth. */
-  private followFocus(dt: number) {
-    const d = this.colonyWorld.clone().sub(this.focus);
-    if (this.sliceOn) d.addScaledVector(this.viewN, -d.dot(this.viewN));
-    this.focus.addScaledVector(d, Math.min(1, dt * 4));
-  }
-
-  /** Move the focus deeper (+1) or shallower (-1) along the view direction. */
-  private refocus(dir: number) {
-    const s = this.session, half = s.vol.N / 2;
-    const step = FOCUS_STEP.base + FOCUS_STEP.perR * s.radius;
-    this.focus.addScaledVector(this.viewN, -dir * step);
-    this.focus.clampScalar(-half, half);
-  }
-
-  private setZoom(z: number) {
-    const { camera, controls } = this.stage;
-    const nz = Math.min(5, Math.max(0.4, z));
-    const off = camera.position.clone().sub(controls.target).multiplyScalar(nz / this.zoom);
-    camera.position.copy(controls.target).add(off);
-    this.zoom = nz;
-  }
-
-  /** Keep the focus centred; pull the camera back as the colony grows (progress shown by scale). */
-  private followCamera(dt: number, R: number) {
-    const { camera, controls } = this.stage;
-    const delta = this.focus.clone().sub(controls.target).multiplyScalar(Math.min(1, dt * 3));
-    controls.target.add(delta);
-    camera.position.add(delta);
-    if (R !== this.framedRadius) {
-      const k = Math.pow(frameDistance(R) / frameDistance(this.framedRadius), Math.min(1, dt * 2));
-      const off = camera.position.clone().sub(controls.target).multiplyScalar(k);
-      camera.position.copy(controls.target).add(off);
-      if (Math.abs(frameDistance(R) - frameDistance(this.framedRadius)) < 0.05) this.framedRadius = R;
-      else this.framedRadius += (R - this.framedRadius) * Math.min(1, dt * 2);
-    }
-    controls.update();
+    this.view.setAxis(this.view.axisIndex, this.colonyWorld);
+    this.view.zoom = 1;
   }
 
   // ---------------------------------------------------------------- actions
@@ -313,14 +262,16 @@ export class App {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (e.shiftKey || e.ctrlKey || !this.sliceOn) this.setZoom(this.zoom * Math.pow(1.12, Math.sign(e.deltaY || e.deltaX)));
-      else this.refocus(Math.sign(e.deltaY));
+      const dir = Math.sign(e.deltaY || e.deltaX);
+      if (e.shiftKey || e.ctrlKey || !this.sliceOn) this.view.setZoom(this.view.zoom * Math.pow(1.15, dir));
+      else this.view.step(dir, this.session.radius);
     }, { passive: false });
     addEventListener('blur', () => { this.steering = false; });
     addEventListener('keydown', (e) => {
       if (e.code === 'Space') { e.preventDefault(); this.buy(); }
-      else if (e.code === 'KeyF') this.focus.copy(this.colonyWorld);
-      else if (e.code === 'KeyV') { this.sliceOn = !this.sliceOn; this.depthEl.root.style.display = this.sliceOn ? '' : 'none'; }
+      else if (e.code === 'KeyF') this.view.focusOn(this.colonyWorld);
+      else if (e.code === 'Tab') { e.preventDefault(); this.view.setAxis(this.view.axisIndex + (e.shiftKey ? -1 : 1), this.colonyWorld); }
+      else if (e.code === 'KeyV') { this.sliceOn = !this.sliceOn; this.view.setVisible(this.sliceOn); }
       else if (e.code === 'F3' || e.code === 'Backquote') { e.preventDefault(); this.hud.togglePerf(); }
       else if (e.code === 'KeyT' && this.hud.perfVisible) this.timeScale = this.timeScale === 1 ? 4 : 1;
       else if (e.code === 'KeyG' && this.hud.perfVisible) { const u = this.session.nextUpgrade; if (u) this.session.biomass += u.cost; }
@@ -334,7 +285,6 @@ export class App {
     if (this.uiAccum < 0.1) return;
     this.uiAccum = 0;
     this.hud.update();
-    this.updateDepthGauge();
     if (!this.hud.perfVisible) return;
     const ft = [...this.frameTimes].sort((a, b) => a - b);
     const avg = ft.reduce((a, b) => a + b, 0) / ft.length;
@@ -350,28 +300,4 @@ export class App {
   }
 
   private setLoading(text: string) { this.loading.textContent = text; }
-
-  // ---------------------------------------------------------------- depth gauge
-
-  private createDepthGauge(ui: HTMLElement) {
-    const root = document.createElement('div');
-    root.className = 'depth';
-    root.innerHTML = '<div class="depth-label">Focus</div><div class="depth-track"><div class="depth-colony"></div><div class="depth-focus"></div></div><div class="depth-hint">Wheel</div>';
-    ui.append(root);
-    return {
-      root,
-      focus: root.querySelector<HTMLElement>('.depth-focus')!,
-      colony: root.querySelector<HTMLElement>('.depth-colony')!,
-      label: root.querySelector<HTMLElement>('.depth-label')!,
-    };
-  }
-
-  /** Focus and colony depth along the view axis, across the volume's extent on that axis. */
-  private updateDepthGauge() {
-    const n = this.viewN, half = this.session.vol.N / 2;
-    const ext = half * (Math.abs(n.x) + Math.abs(n.y) + Math.abs(n.z));
-    const at = (p: THREE.Vector3) => `${(100 * (-p.dot(n) + ext)) / (2 * ext)}%`;
-    this.depthEl.focus.style.top = at(this.focus);
-    this.depthEl.colony.style.top = at(this.colonyWorld);
-  }
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass } from 'three/tsl';
+import { pass, texture, screenUV, uniform, select, vec2 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -27,6 +27,9 @@ export class Stage {
   private pipeline!: THREE.RenderPipeline;
   private hemi: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
+  /** Optional picture-in-picture: a second camera rendered to a target and composited into a screen rect. */
+  private inset: { camera: THREE.Camera; target: THREE.RenderTarget; rect: { w: number; h: number; left: number; bottom: number } } | null = null;
+  private uInsetRect = uniform(new THREE.Vector4(0, 0, 0, 0)); // x0, y0, x1, y1 in screen UV (top-left origin)
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGPURenderer({ antialias: false });
@@ -62,7 +65,27 @@ export class Stage {
     this.pipeline = new THREE.RenderPipeline(this.renderer);
     const scenePass = pass(this.scene, this.camera);
     const color = scenePass.getTextureNode('output');
-    this.pipeline.outputNode = color.add(bloom(color, 0.6, 0.4, 0.55));
+    const main = color.add(bloom(color, 0.6, 0.4, 0.55));
+    if (this.inset) {
+      const r = this.uInsetRect;
+      const inside = screenUV.x.greaterThan(r.x).and(screenUV.x.lessThan(r.z)).and(screenUV.y.greaterThan(r.y)).and(screenUV.y.lessThan(r.w));
+      const local = vec2(screenUV.x.sub(r.x).div(r.z.sub(r.x)), screenUV.y.sub(r.y).div(r.w.sub(r.y)));
+      this.pipeline.outputNode = select(inside, texture(this.inset.target.texture, local), main);
+    } else {
+      this.pipeline.outputNode = main;
+    }
+  }
+
+  /** Render `camera` into a small rect (CSS px from the bottom-left) on top of the main view. Call before init. */
+  setInset(camera: THREE.Camera, rect: { w: number; h: number; left: number; bottom: number }) {
+    const dpr = this.renderer.getPixelRatio();
+    const target = new THREE.RenderTarget(rect.w * dpr, rect.h * dpr, { type: THREE.HalfFloatType });
+    this.inset = { camera, target, rect };
+  }
+
+  private updateInsetRect() {
+    const r = this.inset!.rect;
+    this.uInsetRect.value.set(r.left / innerWidth, 1 - (r.bottom + r.h) / innerHeight, (r.left + r.w) / innerWidth, 1 - r.bottom / innerHeight);
   }
 
   /** Apply a tier's look and frame a level of edge `size`. */
@@ -80,6 +103,12 @@ export class Stage {
   }
 
   render() {
+    if (this.inset && this.bloomOn) {
+      this.updateInsetRect();
+      this.renderer.setRenderTarget(this.inset.target);
+      this.renderer.render(this.scene, this.inset.camera);
+      this.renderer.setRenderTarget(null);
+    }
     if (this.bloomOn) this.pipeline.render();
     else this.renderer.render(this.scene, this.camera);
   }

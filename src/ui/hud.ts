@@ -118,7 +118,7 @@ export class Hud {
 
     // ---- Overlays ----
     const help = el('div', 'help');
-    help.innerHTML = '<span><b>Hold left mouse</b> steer the colony</span><span><b>Wheel</b> focus deeper or shallower</span><span><b>Shift+wheel</b> zoom</span><span><b>Right-drag</b> turn the slice</span><span><b>F</b> focus on colony</span><span><b>V</b> slice on/off</span><span><b>Space</b> evolve</span><span><b>F3</b> stats</span>';
+    help.innerHTML = '<span><b>Hold left mouse</b> steer the colony</span><span><b>Wheel</b> slice deeper or shallower</span><span><b>Shift+wheel</b> zoom</span><span><b>Tab</b> turn the slice</span><span><b>F</b> slice through colony</span><span><b>V</b> slice on/off</span><span><b>Space</b> evolve</span><span><b>F3</b> stats</span>';
     help.append(timerEl);
     this.toasts = el('div', 'toasts');
     this.complete = el('div', 'complete');
