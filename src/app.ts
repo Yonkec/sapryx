@@ -39,6 +39,7 @@ export class App {
   private pointer = new THREE.Vector2(-2, -2);
   private pointerInside = false;
   private steering = false;
+  private orbiting = false;
   private raycaster = new THREE.Raycaster();
   private colonyWorld = new THREE.Vector3();
   private lastMain = 0;
@@ -123,11 +124,10 @@ export class App {
     let simDt = this.ready ? dt * this.timeScale : 0;
     let eaten = 0, active = false, blocked = 0;
     const f = view.plane.coplanarPoint(new THREE.Vector3()), n = view.n;
-    const plane = this.sliceOn ? { p: [f.x + half, f.y + half, f.z + half] as Vec3, n: [n.x, n.y, n.z] as Vec3 } : undefined;
     while (simDt > 1e-6) {
       const step = Math.min(simDt, MAX_STEP);
       simDt -= step;
-      const ev = s.step(step, { target, steering: this.steering, plane });
+      const ev = s.step(step, { target, steering: this.steering });
       if (ev.box) {
         this.pool.markBox(ev.box.x0, ev.box.y0, ev.box.z0, ev.box.x1, ev.box.y1, ev.box.z1);
         this.slice.markBox(ev.box);
@@ -185,6 +185,9 @@ export class App {
     light.intensity = (2 + R * R * 2) * (0.5 + this.feeding * 0.6);
 
     view.updateMarker(this.colonyWorld, R);
+    // The colony is drawn only on its own slice; elsewhere the marker and the inset show where it is.
+    const shown = !this.sliceOn || view.onSlice(this.colonyWorld, R);
+    this.swarm.mesh.visible = this.debris.mesh.visible = shown;
 
     // GPU work.
     this.pool.pump();
@@ -254,11 +257,16 @@ export class App {
     });
     el.addEventListener('pointerleave', () => { this.pointerInside = false; });
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      this.steering = true;
+      if (e.button === 0) this.steering = true;
+      else if (e.button === 2) this.orbiting = true;
+      else return;
       el.setPointerCapture(e.pointerId);
     });
-    el.addEventListener('pointerup', (e) => { if (e.button === 0) this.steering = false; });
+    el.addEventListener('pointermove', (e) => { if (this.orbiting) this.view.orbit(e.movementX, e.movementY); });
+    el.addEventListener('pointerup', (e) => {
+      if (e.button === 0) this.steering = false;
+      else if (e.button === 2) this.orbiting = false;
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -266,7 +274,7 @@ export class App {
       if (e.shiftKey || e.ctrlKey || !this.sliceOn) this.view.setZoom(this.view.zoom * Math.pow(1.15, dir));
       else this.view.step(dir, this.session.radius);
     }, { passive: false });
-    addEventListener('blur', () => { this.steering = false; });
+    addEventListener('blur', () => { this.steering = false; this.orbiting = false; });
     addEventListener('keydown', (e) => {
       if (e.code === 'Space') { e.preventDefault(); this.buy(); }
       else if (e.code === 'KeyF') this.view.focusOn(this.colonyWorld);

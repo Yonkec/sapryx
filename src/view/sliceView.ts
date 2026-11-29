@@ -16,6 +16,11 @@ const AXES: Axis[] = [
 /** Inset size in CSS pixels, and its margin from the bottom-left corner (above the help bar). */
 export const INSET = { w: 300, h: 210, left: 12, bottom: 52 };
 
+/** Starting tilt (radians): a little off straight-on, so the cut reads as a surface in 3D. */
+const DEFAULT_TILT = 0.2;
+/** Tilt limits: never edge-on or past the plane, where the cut would be hidden. */
+const TILT = { min: 0.05, max: 1.25 };
+
 /** Layer for things only the inset camera sees (the slice outline, the colony beacon). */
 const INSET_LAYER = 1;
 
@@ -31,6 +36,9 @@ export class SliceView {
   depth = 0;
   /** 1 = the whole section framed; smaller zooms in toward the colony. */
   zoom = 1;
+  /** Orbit around the slice: tilt away from straight-on (radians) and turn around the axis. */
+  tilt = DEFAULT_TILT;
+  turn = -Math.PI / 2;
   readonly plane = new THREE.Plane();
   readonly insetCamera: THREE.PerspectiveCamera;
   readonly u = new THREE.Vector3();
@@ -84,6 +92,8 @@ export class SliceView {
     this.v.copy(a.up);
     this.u.crossVectors(this.v, a.n).normalize(); // screen right, seen from the camera side
     this.depth = at.dot(a.n);
+    this.tilt = DEFAULT_TILT;
+    this.turn = -Math.PI / 2; // screen up is the axis's up direction
     this.snapped = false;
     this.insetLabel.textContent = `${a.name} slice · Tab to turn`;
   }
@@ -98,9 +108,15 @@ export class SliceView {
 
   setZoom(z: number) { this.zoom = Math.min(1, Math.max(0.1, z)); }
 
+  /** Rotate the camera around the slice by a mouse drag in pixels. */
+  orbit(dx: number, dy: number) {
+    this.turn -= dx * 0.006;
+    this.tilt = Math.min(TILT.max, Math.max(TILT.min, this.tilt - dy * 0.006));
+  }
+
   /** Place the camera and the slice for this frame. */
   update(dt: number, colony: THREE.Vector3, R: number) {
-    const { n, up } = this.axis;
+    const { n } = this.axis;
     // A point on the plane, level with the colony sideways.
     const onPlane = colony.clone().addScaledVector(n, this.depth - colony.dot(n));
     this.plane.setFromNormalAndCoplanarPoint(n, onPlane);
@@ -112,12 +128,15 @@ export class SliceView {
     const follow = THREE.MathUtils.clamp((1 - this.zoom) / 0.5, 0, 1);
     const centre = n.clone().multiplyScalar(this.depth);
     const target = centre.lerp(onPlane, follow);
-    const pos = target.clone().addScaledVector(n, dist);
+    // Camera on a sphere around the target, tilted away from the axis normal; the axis normal is up.
+    const side = this.u.clone().multiplyScalar(Math.cos(this.turn)).addScaledVector(this.v, Math.sin(this.turn));
+    const dir = n.clone().multiplyScalar(Math.cos(this.tilt)).addScaledVector(side, Math.sin(this.tilt));
+    const pos = target.clone().addScaledVector(dir, dist);
     const k = this.snapped ? Math.min(1, dt * 5) : 1;
     this.camTarget.lerp(target, k);
     this.camPos.lerp(pos, k);
     this.snapped = true;
-    this.camera.up.copy(up);
+    this.camera.up.copy(n);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
     this.camera.far = dist + this.N * 3;
@@ -130,7 +149,10 @@ export class SliceView {
     this.beacon.scale.setScalar(Math.max(2.5, R));
   }
 
-  /** Screen marker around the colony, dimmed when it isn't on the slice. */
+  /** True if the colony sits on the slice (within its own radius). */
+  onSlice(colony: THREE.Vector3, R: number) { return Math.abs(colony.dot(this.n) - this.depth) <= R + 1.5; }
+
+  /** Screen marker around the colony, dashed when it isn't on the slice. */
   updateMarker(colony: THREE.Vector3, R: number) {
     const p = colony.clone().project(this.camera);
     const edge = colony.clone().addScaledVector(this.u, R).project(this.camera);
@@ -138,7 +160,7 @@ export class SliceView {
     const r = Math.max(14, Math.abs(edge.x - p.x) * innerWidth / 2 + 8);
     Object.assign(this.marker.style, { left: `${px - r}px`, top: `${py - r}px`, width: `${r * 2}px`, height: `${r * 2}px` });
     const off = colony.dot(this.n) - this.depth;
-    this.marker.dataset.state = Math.abs(off) <= R + 1 ? 'on' : off > 0 ? 'above' : 'below';
+    this.marker.dataset.state = this.onSlice(colony, R) ? 'on' : off > 0 ? 'above' : 'below';
   }
 
   setVisible(v: boolean) {
