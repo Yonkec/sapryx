@@ -95,7 +95,7 @@ export class SliceView {
     this.tilt = DEFAULT_TILT;
     this.turn = -Math.PI / 2; // screen up is the axis's up direction
     this.snapped = false;
-    this.insetLabel.textContent = `${a.name} slice · Tab to turn`;
+    this.insetLabel.textContent = `${a.name} slice · Tab to change angle`;
   }
 
   focusOn(p: THREE.Vector3) { this.depth = p.dot(this.n); }
@@ -117,6 +117,8 @@ export class SliceView {
   /** Place the camera and the slice for this frame. */
   update(dt: number, colony: THREE.Vector3, R: number) {
     const { n } = this.axis;
+    // The slice rides with the colony, so the colony is always on it.
+    this.depth += (colony.dot(n) - this.depth) * Math.min(1, dt * 6);
     // A point on the plane, level with the colony sideways.
     const onPlane = colony.clone().addScaledVector(n, this.depth - colony.dot(n));
     this.plane.setFromNormalAndCoplanarPoint(n, onPlane);

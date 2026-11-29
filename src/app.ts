@@ -36,9 +36,8 @@ export class App {
   private hud: Hud;
   private loading: HTMLElement;
 
-  private pointer = new THREE.Vector2(-2, -2);
-  private pointerInside = false;
-  private steering = false;
+  /** Movement keys currently held (KeyboardEvent.code). */
+  private keys = new Set<string>();
   private orbiting = false;
   private raycaster = new THREE.Raycaster();
   private colonyWorld = new THREE.Vector3();
@@ -106,19 +105,18 @@ export class App {
     this.view.update(dt, this.colonyWorld, s.radius);
     const view = this.view;
 
-    // Cursor ray: onto the slice plane, or onto the surface with the slice off.
-    let target: Vec3 | null = null;
-    if (this.pointerInside) {
-      this.raycaster.setFromCamera(this.pointer, camera);
-      if (this.sliceOn) {
-        if (this.raycaster.ray.intersectPlane(view.plane, this.hit)) target = [this.hit.x + half, this.hit.y + half, this.hit.z + half];
-      } else {
-        const o = this.raycaster.ray.origin, d = this.raycaster.ray.direction;
-        target = s.vol.raycast([o.x + half, o.y + half, o.z + half], [d.x, d.y, d.z]);
-      }
-    }
-    if (target) this.terrain.uCursor.value.set(target[0] - half, target[1] - half, target[2] - half);
-    else this.terrain.uCursor.value.set(0, -9999, 0);
+    // Keyboard movement: WASD on screen (flattened onto the slice), Q/E toward or away from the camera.
+    const k = (c: string) => (this.keys.has(c) ? 1 : 0);
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    const flat = (a: THREE.Vector3) => a.addScaledVector(view.n, -a.dot(view.n)).normalize();
+    const move = flat(right).multiplyScalar(k('KeyD') - k('KeyA'))
+      .add(flat(up).multiplyScalar(k('KeyW') - k('KeyS')))
+      .addScaledVector(view.n, k('KeyQ') - k('KeyE'));
+    const steering = move.lengthSq() > 0;
+    move.normalize().multiplyScalar(20);
+    const target: Vec3 | null = steering ? [s.pos[0] + move.x, s.pos[1] + move.y, s.pos[2] + move.z] : null;
+    this.terrain.uCursor.value.set(0, -9999, 0);
 
     // Simulation, in fixed-size slices.
     let simDt = this.ready ? dt * this.timeScale : 0;
@@ -127,7 +125,7 @@ export class App {
     while (simDt > 1e-6) {
       const step = Math.min(simDt, MAX_STEP);
       simDt -= step;
-      const ev = s.step(step, { target, steering: this.steering });
+      const ev = s.step(step, { target, steering });
       if (ev.box) {
         this.pool.markBox(ev.box.x0, ev.box.y0, ev.box.z0, ev.box.x1, ev.box.y1, ev.box.z1);
         this.slice.markBox(ev.box);
@@ -251,33 +249,25 @@ export class App {
 
   private bindInput() {
     const el = this.stage.renderer.domElement;
-    el.addEventListener('pointermove', (e) => {
-      this.pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-      this.pointerInside = true;
-    });
-    el.addEventListener('pointerleave', () => { this.pointerInside = false; });
+    // The mouse is the camera: drag (either button) rotates, the wheel zooms.
     el.addEventListener('pointerdown', (e) => {
-      if (e.button === 0) this.steering = true;
-      else if (e.button === 2) this.orbiting = true;
-      else return;
+      if (e.button !== 0 && e.button !== 2) return;
+      this.orbiting = true;
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => { if (this.orbiting) this.view.orbit(e.movementX, e.movementY); });
-    el.addEventListener('pointerup', (e) => {
-      if (e.button === 0) this.steering = false;
-      else if (e.button === 2) this.orbiting = false;
-    });
+    el.addEventListener('pointerup', () => { this.orbiting = false; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const dir = Math.sign(e.deltaY || e.deltaX);
-      if (e.shiftKey || e.ctrlKey || !this.sliceOn) this.view.setZoom(this.view.zoom * Math.pow(1.15, dir));
-      else this.view.step(dir, this.session.radius);
+      this.view.setZoom(this.view.zoom * Math.pow(1.15, Math.sign(e.deltaY || e.deltaX)));
     }, { passive: false });
-    addEventListener('blur', () => { this.steering = false; this.orbiting = false; });
+    const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'];
+    addEventListener('blur', () => { this.orbiting = false; this.keys.clear(); });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); });
     addEventListener('keydown', (e) => {
+      if (MOVE.includes(e.code)) { this.keys.add(e.code); return; }
       if (e.code === 'Space') { e.preventDefault(); this.buy(); }
-      else if (e.code === 'KeyF') this.view.focusOn(this.colonyWorld);
       else if (e.code === 'Tab') { e.preventDefault(); this.view.setAxis(this.view.axisIndex + (e.shiftKey ? -1 : 1), this.colonyWorld); }
       else if (e.code === 'KeyV') { this.sliceOn = !this.sliceOn; this.view.setVisible(this.sliceOn); }
       else if (e.code === 'F3' || e.code === 'Backquote') { e.preventDefault(); this.hud.togglePerf(); }
