@@ -9,6 +9,18 @@ export interface SteerInput {
   target: Vec3 | null;
   /** True while the player is holding the steer button. */
   steering: boolean;
+  /**
+   * Slice plane in voxel space (a point and a unit normal), if the view uses one. Left alone, the colony
+   * drifts toward food on the plane, and onto the plane itself when it has nothing to eat, so it follows focus.
+   */
+  plane?: { p: Vec3; n: Vec3 };
+}
+
+/** Project a point onto a plane. */
+function onPlane(q: Vec3, plane: { p: Vec3; n: Vec3 }): Vec3 {
+  const { p, n } = plane;
+  const k = (q[0] - p[0]) * n[0] + (q[1] - p[1]) * n[1] + (q[2] - p[2]) * n[2];
+  return [q[0] - n[0] * k, q[1] - n[1] * k, q[2] - n[2] * k];
 }
 
 export interface DigEvent {
@@ -157,6 +169,13 @@ export class Session {
       if (this.vol.edibleCentroid(p[0], p[1], p[2], R * 1.6 + 2, step, this.rules.allowed, this.tmp)) {
         goal = [this.tmp[0], this.tmp[1], this.tmp[2]];
         spd = this.speed * BALANCE.drift;
+      }
+      if (input.plane) {
+        const off = onPlane(p, input.plane);
+        const away = Math.hypot(off[0] - p[0], off[1] - p[1], off[2] - p[2]);
+        goal = goal ? onPlane(goal, input.plane) : off;
+        // Refocusing moves the colony at full speed; on the plane it just drifts.
+        spd = this.speed * (away > 1 ? 1 : BALANCE.drift);
       }
     }
     if (goal) {

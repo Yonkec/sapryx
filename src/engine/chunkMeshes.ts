@@ -13,13 +13,16 @@ export class ChunkMeshes {
   triangles = 0;
   grows = 0;
   private meshes: (THREE.Mesh | null)[];
+  /** Extra meshes sharing each chunk's geometry, one per overlay material (e.g. the slice ghost). */
+  private overlays: (THREE.Mesh[] | null)[];
   private verts: Int32Array;
   private readonly cpa: number;
 
-  constructor(N: number, private CS: number, private material: THREE.Material) {
+  constructor(N: number, private CS: number, private material: THREE.Material, private overlayMaterials: THREE.Material[] = []) {
     this.cpa = N / CS;
     const count = this.cpa ** 3;
     this.meshes = new Array(count).fill(null);
+    this.overlays = new Array(count).fill(null);
     this.verts = new Int32Array(count);
     // Voxel space is [0, N)^3; centre it on the origin.
     this.group.position.set(-N / 2, -N / 2, -N / 2);
@@ -33,13 +36,13 @@ export class ChunkMeshes {
     this.verts[r.id] = n;
     let mesh = this.meshes[r.id];
     if (n === 0) {
-      if (mesh) mesh.visible = false;
+      if (mesh) this.setVisible(r.id, false);
       return;
     }
     const cap = mesh ? (mesh.geometry.getAttribute('position') as THREE.BufferAttribute).count : 0;
     if (!mesh || n > cap) {
       // Rare: grow with headroom so later digs in this chunk fit.
-      if (mesh) { mesh.geometry.dispose(); this.group.remove(mesh); }
+      if (mesh) { mesh.geometry.dispose(); this.group.remove(mesh, ...(this.overlays[r.id] ?? [])); }
       mesh = this.create(r.id, Math.ceil((n * 1.5) / 1024) * 1024);
       this.meshes[r.id] = mesh;
       this.grows++;
@@ -56,7 +59,12 @@ export class ChunkMeshes {
     put('normal', r.normals, 3);
     put('col', r.colors, 4);
     g.setDrawRange(0, n);
-    mesh.visible = true;
+    this.setVisible(r.id, true);
+  }
+
+  private setVisible(id: number, v: boolean) {
+    this.meshes[id]!.visible = v;
+    for (const o of this.overlays[id] ?? []) o.visible = v;
   }
 
   dispose() {
@@ -76,6 +84,12 @@ export class ChunkMeshes {
     g.boundingBox = new THREE.Box3(new THREE.Vector3(ox - 1, oy - 1, oz - 1), new THREE.Vector3(ox + CS + 1, oy + CS + 1, oz + CS + 1));
     const mesh = new THREE.Mesh(g, this.material);
     this.group.add(mesh);
+    this.overlays[id] = this.overlayMaterials.map((m) => {
+      const o = new THREE.Mesh(g, m);
+      o.renderOrder = 1;
+      this.group.add(o);
+      return o;
+    });
     return mesh;
   }
 }

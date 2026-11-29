@@ -72,3 +72,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #01070d; col
 .complete button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 
 .perf { position: fixed; top: 10px; left: 10px; margin: 0; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none !important; }
+
+/* ---- Slice focus gauge: where the slice sits through the carcass, and where the colony is ---- */
+.depth { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; color: var(--dim); font-size: 11px; }
+.depth-track { position: relative; width: 6px; height: 220px; border-radius: 3px; background: var(--panel); border: 1px solid var(--line); }
+.depth-focus { position: absolute; left: -7px; width: 18px; height: 2px; margin-top: -1px; background: var(--ink); border-radius: 1px; }
+.depth-colony { position: absolute; left: -2px; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #30ffd0; box-shadow: 0 0 8px #30ffd0; }
