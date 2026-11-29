@@ -34,6 +34,8 @@ export interface DigEvent {
   active: boolean;
   /** Biomass value gained this step (voxels times material value). */
   gain: number;
+  /** Smooth measure of what was digested this step: voxel-equivalents of density removed, times value. */
+  fed: number;
   /** Material id that made up most of this step's meal. */
   main: number;
   /** Material id the colony is pressed against but cannot digest yet, or 0. */
@@ -92,6 +94,7 @@ export class Session {
 
   private eaten = new Float64Array(MAX_MATERIALS);
   private blocked = new Float64Array(MAX_MATERIALS);
+  private removed = new Float64Array(MAX_MATERIALS);
   private tmp = new Float64Array(3);
   private starve = 0;
 
@@ -200,15 +203,19 @@ export class Session {
     const eaten = this.eaten, blocked = this.blocked;
     eaten.fill(0);
     blocked.fill(0);
-    const box = this.vol.dig(p[0], p[1], p[2], R, this.rate * dt, this.rules, eaten, blocked);
-    let total = 0, main = 0, block = 0, gain = 0;
+    this.removed.fill(0);
+    const box = this.vol.dig(p[0], p[1], p[2], R, this.rate * dt, this.rules, eaten, blocked, this.removed);
+    let total = 0, main = 0, block = 0, gain = 0, fed = 0;
     const mats = this.tier.materials;
     for (let i = 1; i < mats.length; i++) {
+      if (this.removed[i]) {
+        fed += (this.removed[i] / 255) * mats[i].value;
+        if (!main || this.removed[i] > this.removed[main]) main = i;
+      }
       if (eaten[i]) {
         total += eaten[i];
         this.digested[i] += eaten[i];
         gain += eaten[i] * mats[i].value;
-        if (!main || eaten[i] > eaten[main]) main = i;
       }
       // Only a material that can be unlocked later counts as "too hard"; scenery is just scenery.
       if (blocked[i] > 0 && Number.isFinite(mats[i].digestTier) && (!block || blocked[i] > blocked[block])) block = i;
@@ -220,7 +227,7 @@ export class Session {
     if (this.completedAt === null && this.consumed >= this.tier.clearAt) this.completedAt = this.elapsed;
     if (total) this.starve = 0; else this.starve += dt;
     // "Too hard" only once the colony has gone a moment without eating anything.
-    return { center: [p[0], p[1], p[2]], radius: R, box, eaten: total, gain, active: box !== null, main, blocked: this.starve > 0.4 ? block : 0 };
+    return { center: [p[0], p[1], p[2]], radius: R, box, eaten: total, gain, fed, active: box !== null, main, blocked: this.starve > 0.4 ? block : 0 };
   }
 
   private updateRules() {

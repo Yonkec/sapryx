@@ -11,6 +11,7 @@ export class RunHud {
   private fill: HTMLElement;
   private lineage: HTMLElement;
   private chips: HTMLElement;
+  private flow: HTMLElement;
   private button: HTMLButtonElement;
   private draft: HTMLElement;
   private shownChoices = '';
@@ -30,15 +31,16 @@ export class RunHud {
     this.button.addEventListener('click', onSporulate);
     row.append(this.lineage, this.bar, this.button);
     this.chips = div('run-chips');
-    this.root.append(this.prompt, row, this.chips);
+    this.flow = div('run-flow');
+    this.root.append(this.prompt, row, this.flow, this.chips);
     this.draft = div('draft');
     this.draft.style.display = 'none';
     ui.append(this.root, this.draft);
   }
 
-  update(life: Life, scanning: boolean) {
+  update(life: Life, scanning: boolean, eating: string) {
     const prompts: Record<string, string> = {
-      aim: 'Click above the carcass to drop a spore. Hold X to scan inside.',
+      aim: 'Click the carcass to drop a spore. The line shows where the current would carry it; snow shows the flow.',
       drift: life.spore?.fresh ? 'Drifting down…' : 'Your spore is drifting. Predators are about.',
       grow: life.energyFrac < 0.3 ? 'Energy is low. Sporulate soon, or the colony starves.' : 'The colony feeds on its own. Sporulate while it is well fed.',
       fruiting: 'Growing a fruiting body…',
@@ -49,6 +51,15 @@ export class RunHud {
     this.fill.style.width = `${(alive ? life.energyFrac : 0) * 100}%`;
     this.fill.dataset.low = String(life.energyFrac < 0.3);
     this.lineage.textContent = `Generation ${life.generation}`;
+    // Energy in and out, so it's clear why the bar moves.
+    if (life.mode === 'grow') {
+      const feeding = life.intake > 0.05;
+      const net = life.intake - life.drainRate;
+      this.flow.innerHTML = `${feeding ? `Eating ${eating.toLowerCase()} <b class="pos">+${life.intake.toFixed(1)}/s</b>` : '<b class="neg">Not touching food</b>'}`
+        + ` · upkeep <b class="neg">−${life.drainRate.toFixed(1)}/s</b> (rises with age)`
+        + ` · net <b class="${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${Math.abs(net).toFixed(1)}/s</b>`;
+      this.flow.style.display = '';
+    } else this.flow.style.display = 'none';
     this.button.disabled = life.mode !== 'grow';
 
     const chips = life.adaptations.map((a) => a.name).join('|');

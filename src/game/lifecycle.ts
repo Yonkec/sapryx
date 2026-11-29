@@ -35,13 +35,15 @@ export const LIFE = {
   /** Energy burned per second at birth, and how much faster it burns per second of age. */
   drain: 0.5,
   drainPerSec: 0.012,
-  /** Energy per voxel eaten (times the material's value). */
-  bite: 3,
+  /** Energy per voxel-equivalent digested (times the material's value). Plain flesh at birth gives about +1.4/s. */
+  bite: 0.25,
   /** Pull toward food, 0..1, before adaptations: low on purpose, the colony is mostly blind. */
   instinct: 0.25,
   /** Spores sink this fast (voxels/s) and drift sideways with the current at up to this speed. */
-  sink: 9,
-  current: 3.5,
+  sink: 7,
+  current: 6,
+  /** Random gusts on top of the current (voxels/s), so a drop never lands exactly where the preview says. */
+  gust: 2.5,
   /** A sporulated spore is launched upward at this speed before it sinks. */
   launch: 10,
   /** Seconds the fruiting body takes to grow. */
@@ -61,6 +63,8 @@ export class Life {
   adaptations: Adaptation[] = [];
   choices: Adaptation[] = [];
   fruitingT = 0;
+  /** Energy coming in per second from feeding, smoothed, for the HUD. */
+  intake = 0;
   /** Where the last spore was eaten or the colony starved, for feedback. */
   lastLoss: 'eaten' | 'starved' | null = null;
   private wander: Vec3 = [1, 0, 0];
@@ -104,29 +108,35 @@ export class Life {
     const s = this.spore;
     if (!s || this.mode !== 'drift') return null;
     s.age += dt;
-    // The current: a slow, swirling sideways flow that varies with place and time.
-    const cx = Math.sin(t * 0.31 + s.p[1] * 0.05 + s.p[2] * 0.02) * LIFE.current;
-    const cz = Math.cos(t * 0.23 + s.p[0] * 0.04) * LIFE.current;
-    s.v[0] += (cx - s.v[0]) * Math.min(1, dt * 1.5);
-    s.v[2] += (cz - s.v[2]) * Math.min(1, dt * 1.5);
-    s.v[1] += (-LIFE.sink - s.v[1]) * Math.min(1, dt * 1.2);
-    const N = vol.N;
-    for (let a = 0; a < 3; a++) s.p[a] = Math.min(N - 2, Math.max(1, s.p[a] + s.v[a] * dt));
+    advance(s, dt, t, vol.N, LIFE.gust, this.rand);
     // Predators only take sporulated spores; a coat (energy at sporulation, plus Tough coat) protects it.
     if (!s.fresh) {
       const coat = Math.min(0.95, s.coat * 0.8 + 0.25 * this.has('coat'));
       const hazard = LIFE.predation * (1 - coat);
       if (this.rand() < 1 - Math.exp(-hazard * dt)) { this.lose('eaten'); return 'eaten'; }
     }
-    const descending = s.v[1] < 0;
-    if (descending && (vol.solidAt(s.p[0], s.p[1], s.p[2]) || s.p[1] <= 1.5)) {
+    if (landed(s, vol)) {
       this.energy = this.maxEnergy;
       this.age = 0;
+      this.intake = 0;
       if (s.fresh) this.mode = 'grow';
       else { this.generation++; this.choices = this.draw(3); this.mode = 'draft'; }
       return 'landed';
     }
     return null;
+  }
+
+  /** The path a fresh spore dropped at p right now would take, without gusts (voxel coords). */
+  predict(p: Vec3, t: number, vol: Volume, maxSteps = 400): Vec3[] {
+    const s: Spore = { p: [...p], v: [0, -LIFE.sink, 0], coat: 1, fresh: true, age: 0 };
+    const out: Vec3[] = [[...s.p]];
+    const dt = 1 / 15;
+    for (let i = 0; i < maxSteps; i++) {
+      advance(s, dt, t + i * dt, vol.N, 0, Math.random);
+      out.push([...s.p]);
+      if (landed(s, vol)) break;
+    }
+    return out;
   }
 
   /** Pick an adaptation after a surviving spore lands. */
@@ -142,7 +152,9 @@ export class Life {
   stepGrow(dt: number, eatenValue: number) {
     if (this.mode !== 'grow') return false;
     this.age += dt;
-    this.energy = Math.min(this.maxEnergy, this.energy + eatenValue * this.biteGain - this.drainRate * dt);
+    const gain = eatenValue * this.biteGain;
+    this.intake += (gain / Math.max(dt, 1e-6) - this.intake) * Math.min(1, dt * 2);
+    this.energy = Math.min(this.maxEnergy, this.energy + gain - this.drainRate * dt);
     if (this.energy > 0) return false;
     this.energy = 0;
     this.lose('starved');
@@ -179,6 +191,28 @@ export class Life {
     while (out.length < n && pool.length) out.push(pool.splice(Math.floor(this.rand() * pool.length), 1)[0]);
     return out;
   }
+}
+
+/** The current at a point (voxel coords): a slow, swirling sideways flow that varies with place and time. */
+export function currentAt(p: Vec3, t: number): [number, number] {
+  return [
+    Math.sin(t * 0.31 + p[1] * 0.05 + p[2] * 0.02) * LIFE.current,
+    Math.cos(t * 0.23 + p[0] * 0.04) * LIFE.current,
+  ];
+}
+
+/** Spore physics: sink, follow the current, plus random gusts. */
+function advance(s: Spore, dt: number, t: number, N: number, gust: number, rand: () => number) {
+  const [cx, cz] = currentAt(s.p, t);
+  const k = Math.min(1, dt * 1.5);
+  s.v[0] += (cx + (rand() * 2 - 1) * gust - s.v[0]) * k;
+  s.v[2] += (cz + (rand() * 2 - 1) * gust - s.v[2]) * k;
+  s.v[1] += (-LIFE.sink - s.v[1]) * Math.min(1, dt * 1.2);
+  for (let a = 0; a < 3; a++) s.p[a] = Math.min(N - 2, Math.max(1, s.p[a] + s.v[a] * dt));
+}
+
+function landed(s: Spore, vol: Volume) {
+  return s.v[1] < 0 && (vol.solidAt(s.p[0], s.p[1], s.p[2]) || s.p[1] <= 1.5);
 }
 
 function norm(v: Vec3): Vec3 {

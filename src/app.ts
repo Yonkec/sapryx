@@ -5,7 +5,7 @@ import { ChunkMeshes } from './engine/chunkMeshes';
 import { createTerrainMaterial, type TerrainMaterial } from './engine/terrainMaterial';
 import { SliceVolume } from './engine/sliceVolume';
 import { SliceView } from './view/sliceView';
-import { Life } from './game/lifecycle';
+import { Life, LIFE } from './game/lifecycle';
 import { RunHud } from './ui/runHud';
 import { Swarm } from './engine/particles/swarm';
 import { Debris } from './engine/particles/debris';
@@ -48,6 +48,10 @@ export class App {
   private aimHit: Vec3 | null = null;
   private sporeMesh: THREE.Mesh;
   private stalk: THREE.Mesh;
+  /** Predicted drift path for a drop at the cursor, and where it would land (voxel coords). */
+  private pathLine: THREE.Line;
+  private pathLanding: Vec3 | null = null;
+  private pathAge = 1;
   /** Where the camera looks when there's no colony. */
   private focusWorld = new THREE.Vector3();
   private orbiting = false;
@@ -74,7 +78,7 @@ export class App {
     this.terrain = createTerrainMaterial(tier.palette.vein, tier.palette.colony, this.slice.texture, N);
     this.chunks = new ChunkMeshes(N, CHUNK, this.terrain.material, [this.terrain.ghost]);
     this.pool = new MeshPool(this.session.vol, CHUNK, palette, (r) => this.onMesh(r));
-    this.snow = new MarineSnow(6000, N * 1.2);
+    this.snow = new MarineSnow(9000, N * 1.2, N / 2, LIFE.current);
     this.swarm.uColor.value.setRGB(...tier.palette.colony);
     this.stage.scene.add(this.chunks.group, this.swarm.mesh, this.debris.mesh, this.snow.mesh);
     this.stage.setLook(tier.palette, N);
@@ -89,7 +93,12 @@ export class App {
     this.sporeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 12), glow);
     this.stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, 1, 10).translate(0, 0.5, 0), glow);
     this.sporeMesh.visible = this.stalk.visible = false;
-    this.stage.scene.add(this.sporeMesh, this.stalk);
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(401 * 3), 3));
+    this.pathLine = new THREE.Line(pg, new THREE.LineBasicMaterial({ color: new THREE.Color(...tier.palette.colony), transparent: true, opacity: 0.75 }));
+    this.pathLine.frustumCulled = false;
+    this.pathLine.visible = false;
+    this.stage.scene.add(this.sporeMesh, this.stalk, this.pathLine);
     this.bindInput();
   }
 
@@ -136,7 +145,21 @@ export class App {
       const o = this.raycaster.ray.origin, d = this.raycaster.ray.direction;
       this.aimHit = s.vol.raycast([o.x + half, o.y + half, o.z + half], [d.x, d.y, d.z]);
     }
-    if (this.aimHit) this.terrain.uCursor.value.set(this.aimHit[0] - half, this.aimHit[1] - half, this.aimHit[2] - half);
+    // Preview: the path a spore dropped here would drift along (without gusts), refreshed ~10 times a second.
+    this.pathAge += dt;
+    if (!this.aimHit) { this.pathLine.visible = false; this.pathLanding = null; }
+    else if (this.pathAge > 0.1) {
+      this.pathAge = 0;
+      const pts = life.predict(this.dropPoint(this.aimHit), t, s.vol);
+      const a = this.pathLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      pts.forEach((p, i) => a.setXYZ(i, p[0] - half, p[1] - half, p[2] - half));
+      a.needsUpdate = true;
+      this.pathLine.geometry.setDrawRange(0, pts.length);
+      this.pathLine.visible = true;
+      this.pathLanding = pts[pts.length - 1];
+    }
+    const ring = this.pathLanding;
+    if (ring) this.terrain.uCursor.value.set(ring[0] - half, ring[1] - half, ring[2] - half);
     else this.terrain.uCursor.value.set(0, -9999, 0);
 
     // Simulation, in fixed-size slices.
@@ -239,7 +262,7 @@ export class App {
       this.stalk.scale.set(1 + R * 0.3, (5 + R * 1.5) * Math.min(1, life.fruitingT / 1.6), 1 + R * 0.3);
     }
     this.terrain.uSlice.value = this.scanning ? 1 : 0;
-    this.runHud.update(life, this.scanning);
+    this.runHud.update(life, this.scanning, s.tier.materials[this.lastMain]?.name ?? '');
 
     // GPU work.
     this.pool.pump();
@@ -270,8 +293,14 @@ export class App {
   /** Release a fresh spore high above the point under the cursor. */
   private dropSpore() {
     if (this.life.mode !== 'aim' || !this.aimHit || !this.ready) return;
-    const N = this.session.vol.N;
-    this.life.drop(this.aimHit[0], Math.min(N - 6, this.aimHit[1] + 28), this.aimHit[2]);
+    this.life.drop(...this.dropPoint(this.aimHit));
+    this.pathLine.visible = false;
+    this.pathLanding = null;
+  }
+
+  /** Spores are released this far above the point you aim at. */
+  private dropPoint(hit: Vec3): Vec3 {
+    return [hit[0], Math.min(this.session.vol.N - 6, hit[1] + 28), hit[2]];
   }
 
   private onLanded() {

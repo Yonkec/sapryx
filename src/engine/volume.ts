@@ -54,10 +54,11 @@ export class Volume {
   /**
    * Carve a sphere. Density drops by at most `rate / hardness` per voxel per call, never below the
    * sphere's own SDF, so repeated calls round out a smooth hole. Voxels whose material is not allowed
-   * are left alone and counted in `blocked`. `eaten` counts voxels per material that went from solid to empty.
+   * are left alone and counted in `blocked`. `eaten` counts voxels per material that went from solid to empty;
+   * `removed`, if given, sums the density taken per material (a smooth measure of how much is being digested).
    * Returns the touched voxel bounds, or null if nothing changed.
    */
-  dig(px: number, py: number, pz: number, R: number, rate: number, rules: DigRules, eaten: Float64Array, blocked: Float64Array): Box | null {
+  dig(px: number, py: number, pz: number, R: number, rate: number, rules: DigRules, eaten: Float64Array, blocked: Float64Array, removed?: Float64Array): Box | null {
     const N = this.N, d = this.density, m = this.material, solid = this.solid;
     const { hardness, allowed } = rules;
     const pad = 2;
@@ -83,6 +84,7 @@ export class Volume {
           const nv = Math.max(carve, old - rate / hardness[mat], 0) | 0;
           if (nv < old) {
             if (old >= ISO && nv < ISO) { solid[mat]--; eaten[mat]++; }
+            if (removed) removed[mat] += old - nv;
             d[i] = nv;
             any = true;
           }
