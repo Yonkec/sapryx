@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, positionWorld, uniform, sin, abs, float, vec3, mix, smoothstep, time, select, frontFacing,
-  cameraPosition, texture3D, normalView, dot,
+  cameraPosition, texture3D, normalView, dot, positionViewDirection, exp, fract,
 } from 'three/tsl';
 type RGB = [number, number, number];
 
@@ -82,7 +82,16 @@ export function createTerrainMaterial(vein: RGB, colonyColor: RGB, colors: THREE
   // Keep what's behind the plane. With the slice off, keep front faces only (the old look).
   material.maskNode = select(uSlice.greaterThan(0.5), ahead.lessThanEqual(0), frontFacing);
 
-  return { material, uPlaneU, uPlaneV, uColony, uColonyR, uFeeding, uBlocked, uCursor, uCursorR, uVein, uColonyColor, uPlaneP, uPlaneN, uSlice };
+  // ---- Ghost: what's still above the slice, as faint stacked layer outlines that fade with height ----
+  const LAYER = 2; // voxels between outlines
+  const layerLine = float(1).sub(smoothstep(0.0, 0.12, abs(fract(ahead.div(LAYER)).sub(0.5)).mul(-1).add(0.5)));
+  const rim = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(3);
+  const heightFade = exp(ahead.negate().div(uColonyR.mul(2).add(22)));
+  const ghost = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide });
+  ghost.colorNode = mix(uVein, col.rgb, 0.35).mul(layerLine.mul(0.45).add(rim.mul(0.18))).mul(heightFade);
+  ghost.maskNode = ahead.greaterThan(0.3).and(uSlice.greaterThan(0.5));
+
+  return { material, ghost, uPlaneU, uPlaneV, uColony, uColonyR, uFeeding, uBlocked, uCursor, uCursorR, uVein, uColonyColor, uPlaneP, uPlaneN, uSlice };
 }
 
 export type TerrainMaterial = ReturnType<typeof createTerrainMaterial>;

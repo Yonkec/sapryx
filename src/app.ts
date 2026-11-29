@@ -60,7 +60,7 @@ export class App {
     const palette = meshPalette(tier);
     this.slice = new SliceVolume(this.session.vol, palette);
     this.terrain = createTerrainMaterial(tier.palette.vein, tier.palette.colony, this.slice.texture, N);
-    this.chunks = new ChunkMeshes(N, CHUNK, this.terrain.material);
+    this.chunks = new ChunkMeshes(N, CHUNK, this.terrain.material, [this.terrain.ghost]);
     this.pool = new MeshPool(this.session.vol, CHUNK, palette, (r) => this.onMesh(r));
     this.snow = new MarineSnow(6000, N * 1.2);
     this.swarm.uColor.value.setRGB(...tier.palette.colony);
