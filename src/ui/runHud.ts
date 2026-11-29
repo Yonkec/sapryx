@@ -12,6 +12,8 @@ export class RunHud {
   private lineage: HTMLElement;
   private chips: HTMLElement;
   private flow: HTMLElement;
+  private harvest: HTMLElement;
+  private lastHarvest = '';
   private button: HTMLButtonElement;
   private draft: HTMLElement;
   private shownChoices = '';
@@ -32,13 +34,14 @@ export class RunHud {
     row.append(this.lineage, this.bar, this.button);
     this.chips = div('run-chips');
     this.flow = div('run-flow');
-    this.root.append(this.prompt, row, this.flow, this.chips);
+    this.harvest = div('run-flow run-harvest');
+    this.root.append(this.prompt, row, this.flow, this.harvest, this.chips);
     this.draft = div('draft');
     this.draft.style.display = 'none';
     ui.append(this.root, this.draft);
   }
 
-  update(life: Life, scanning: boolean, eating: string) {
+  update(life: Life, scanning: boolean, eating: string, pending: number) {
     const prompts: Record<string, string> = {
       aim: 'Click where you want your spore to land. The line shows its drift in the current; gusts can push it off.',
       drift: life.spore?.fresh ? 'Drifting down…' : `Your spore is drifting. Predators are about (${Math.round(life.sporeSurvival * 100)}% odds).`,
@@ -60,6 +63,14 @@ export class RunHud {
         + ` · net <b class="${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : '−'}${Math.abs(net).toFixed(1)}/s</b>`;
       this.flow.style.display = '';
     } else this.flow.style.display = 'none';
+    // What this life has harvested, and what it's worth depending on how the life ends.
+    const holding = life.mode === 'grow' || life.mode === 'fruiting' || (life.mode === 'drift' && !life.spore?.fresh);
+    if (holding) {
+      this.harvest.style.display = '';
+      const p = Math.round(pending);
+      const html = `This life: <b>${p}</b> biomass · banks <b class="pos">×${life.bankMul.toFixed(2)}</b> if the spore survives, <b class="neg">×0.5</b> if the lineage ends`;
+      if (html !== this.lastHarvest) { this.lastHarvest = html; this.harvest.innerHTML = html; }
+    } else this.harvest.style.display = 'none';
     this.button.disabled = life.mode !== 'grow';
     const survive = life.mode === 'grow' ? ` · ${Math.round(life.sporeSurvival * 100)}% survive` : '';
     const label = `Sporulate (R)${survive}`;

@@ -22,7 +22,7 @@ export interface Adaptation { key: string; name: string; desc: string }
 export const ADAPTATIONS: Adaptation[] = [
   { key: 'senses', name: 'Keen senses', desc: 'The colony is drawn harder toward food' },
   { key: 'thrift', name: 'Thrifty', desc: 'Burns energy 20% slower' },
-  { key: 'appetite', name: 'Big appetite', desc: 'Each bite gives 30% more energy' },
+  { key: 'appetite', name: 'Big appetite', desc: 'Absorb 30% more energy, and faster' },
   { key: 'coat', name: 'Tough coat', desc: 'Sporulated spores: +25% survival' },
   { key: 'cilia', name: 'Strong cilia', desc: 'Moves 25% faster' },
   { key: 'reserves', name: 'Fat reserves', desc: '30% more energy to spend' },
@@ -34,7 +34,13 @@ export const LIFE = {
   energy: 10,
   /** Energy burned per second at birth, and how much faster it burns per second of age. */
   drain: 0.5,
-  drainPerSec: 0.012,
+  drainPerSec: 0.02,
+  /** Most energy a colony can absorb per second, however rich the food (Big appetite raises it). */
+  maxIntake: 2.5,
+  /** Each generation a lineage survives adds this to the biomass multiplier a surviving spore banks. */
+  lineageBonus: 0.25,
+  /** Share of its biomass a life banks when the lineage ends (starved or eaten). */
+  lossKeep: 0.5,
   /** Energy per voxel-equivalent digested (times the material's value). Plain flesh at birth gives about +1.4/s. */
   bite: 0.4,
   /** Pull toward food, 0..1, before adaptations: low on purpose, the colony is mostly blind. */
@@ -77,6 +83,8 @@ export class Life {
   get drainRate() { return (LIFE.drain + LIFE.drainPerSec * this.age) * Math.pow(0.8, this.has('thrift')); }
   get biteGain() { return LIFE.bite * (1 + 0.3 * this.has('appetite')); }
   get instinct() { return Math.min(0.85, LIFE.instinct + 0.15 * this.has('senses')); }
+  /** Biomass multiplier a spore that survives now would bank with (it becomes generation + 1). */
+  get bankMul() { return 1 + LIFE.lineageBonus * (this.generation + 1); }
   get speedMul() { return 1 + 0.25 * this.has('cilia'); }
   get energyFrac() { return this.maxEnergy ? this.energy / this.maxEnergy : 0; }
 
@@ -156,7 +164,7 @@ export class Life {
   stepGrow(dt: number, eatenValue: number) {
     if (this.mode !== 'grow') return false;
     this.age += dt;
-    const gain = eatenValue * this.biteGain;
+    const gain = Math.min(eatenValue * this.biteGain, LIFE.maxIntake * (1 + 0.3 * this.has('appetite')) * dt);
     this.intake += (gain / Math.max(dt, 1e-6) - this.intake) * Math.min(1, dt * 2);
     this.energy = Math.min(this.maxEnergy, this.energy + gain - this.drainRate * dt);
     if (this.energy > 0) return false;

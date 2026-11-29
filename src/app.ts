@@ -7,6 +7,8 @@ import { SliceVolume } from './engine/sliceVolume';
 import { SliceView } from './view/sliceView';
 import { Life, LIFE } from './game/lifecycle';
 import { RunHud } from './ui/runHud';
+
+const fmtN = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v).toString());
 import { Swarm } from './engine/particles/swarm';
 import { Debris } from './engine/particles/debris';
 import { MarineSnow } from './engine/particles/marineSnow';
@@ -174,7 +176,10 @@ export class App {
       if (life.mode === 'drift') {
         const r = life.stepSpore(step, t, s.vol);
         if (r === 'landed') { s.pos = [...life.spore!.p]; this.onLanded(); }
-        else if (r === 'eaten') this.hud.toast('A passing amphipod ate your spore. The lineage ends; drop a new spore.', 'warn');
+        else if (r === 'eaten') {
+          const kept = s.bank(LIFE.lossKeep);
+          this.hud.toast(`A passing amphipod ate your spore. The lineage ends; half its harvest is kept (+${fmtN(kept)} biomass).`, 'warn');
+        }
         continue;
       }
       if (life.mode === 'fruiting') {
@@ -204,7 +209,11 @@ export class App {
       active ||= ev.active;
       if (ev.main) this.lastMain = ev.main;
       if (ev.blocked) blocked = ev.blocked;
-      if (life.stepGrow(step, ev.fed)) { this.hud.toast('Your colony starved before it could sporulate. The lineage ends; drop a new spore.', 'warn'); break; }
+      if (life.stepGrow(step, ev.fed)) {
+        const kept = s.bank(LIFE.lossKeep);
+        this.hud.toast(`Your colony starved before it could sporulate. The lineage ends; half its harvest is kept (+${fmtN(kept)} biomass).`, 'warn');
+        break;
+      }
     }
     const R = s.radius;
     this.colonyWorld.set(s.pos[0] - half, s.pos[1] - half, s.pos[2] - half);
@@ -267,7 +276,7 @@ export class App {
       this.stalk.scale.set(1 + R * 0.3, (5 + R * 1.5) * Math.min(1, life.fruitingT / 1.6), 1 + R * 0.3);
     }
     this.terrain.uSlice.value = this.scanning ? 1 : 0;
-    this.runHud.update(life, this.scanning, s.tier.materials[this.lastMain]?.name ?? '');
+    this.runHud.update(life, this.scanning, s.tier.materials[this.lastMain]?.name ?? '', s.pending);
 
     // GPU work.
     this.pool.pump();
@@ -326,7 +335,11 @@ export class App {
 
   private onLanded() {
     const life = this.life;
-    if (life.mode === 'draft') this.hud.toast(`Your spore survived. Generation ${life.generation}: choose an adaptation.`, 'big');
+    if (life.mode === 'draft') {
+      const mul = 1 + LIFE.lineageBonus * life.generation;
+      const banked = this.session.bank(mul);
+      this.hud.toast(`Your spore survived: +${fmtN(banked)} biomass banked (×${mul.toFixed(2)}). Generation ${life.generation}: choose an adaptation.`, 'big');
+    }
     else this.hud.toast('A new life begins.');
   }
 

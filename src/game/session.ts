@@ -87,6 +87,8 @@ export class Session {
   /** Index of the next upgrade on the track. */
   next = 0;
   biomass = 0;
+  /** Biomass this life has digested but not yet banked: a surviving spore banks it with the lineage bonus. */
+  pending = 0;
   earned = 0;
   elapsed = 0;
   completedAt: number | null = null;
@@ -118,6 +120,7 @@ export class Session {
     this.enzyme = 0;
     this.next = 0;
     this.biomass = 0;
+    this.pending = 0;
     this.earned = 0;
     this.elapsed = 0;
     this.completedAt = null;
@@ -140,6 +143,14 @@ export class Session {
   speedMul = 1;
 
   get nextUpgrade(): UpgradeDef | null { return TRACK[this.next] ?? null; }
+
+  /** Move this life's pending biomass into the bank, times `mul`. Returns the amount banked. */
+  bank(mul: number) {
+    const v = this.pending * mul;
+    this.biomass += v;
+    this.pending = 0;
+    return v;
+  }
 
   canDigest(mat: number) { return this.rules.allowed[mat] === 1; }
 
@@ -224,7 +235,7 @@ export class Session {
       if (blocked[i] > 0 && Number.isFinite(mats[i].digestTier) && (!block || blocked[i] > blocked[block])) block = i;
     }
     gain *= BALANCE.yield;
-    this.biomass += gain;
+    this.pending += gain;
     this.earned += gain;
 
     if (this.completedAt === null && this.consumed >= this.tier.clearAt) this.completedAt = this.elapsed;
